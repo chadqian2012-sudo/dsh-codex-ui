@@ -34,7 +34,7 @@ async function pageWithPlugin(options = {}) {
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   page.on('pageerror', (error) => console.error('[fixture pageerror]', error.message));
-  await page.goto(fixture.url + '?' + new URLSearchParams({ ...(options.session ? { session: options.session } : {}), ...(options.manyModels ? { manyModels: '1' } : {}) }));
+  await page.goto(fixture.url + '?' + new URLSearchParams({ ...(options.session ? { session: options.session } : {}), ...(options.manyModels ? { manyModels: '1' } : {}), ...(options.goal ? { goal: '1' } : {}) }));
   await page.waitForFunction(() => window.__fixtureReady && window.__registration && window.__fixtureRender);
   await page.evaluate(() => window.__applyPlugin());
   await page.waitForSelector('[data-ces-part="anchor"]', { state: 'attached' });
@@ -49,7 +49,7 @@ test('real React DOM integration follows root/model selection, keeps effort pick
     await page.waitForSelector('[data-ces-menu="root"]');
     assert.equal(await page.locator('[data-ces-menu="root"] [role="menuitem"]').count(), 2);
     assert.equal(await page.locator('[data-ces-part="track"]').count(), 1);
-    assert.equal(await page.locator('[data-ces-menu="root"]').evaluate((el) => getComputedStyle(el).borderRadius), '22px');
+    assert.equal(await page.locator('[data-ces-menu="root"]').evaluate((el) => getComputedStyle(el).borderRadius), '16px');
 
     await page.getByRole('menuitem', { name: /模型/ }).click();
     await page.waitForSelector('[data-ces-menu="models"]');
@@ -141,7 +141,7 @@ test('boost notice fades the native model row, restarts on rapid clicks, and can
     assert.equal(await boost.getAttribute('title'), null, 'boost has no hover tooltip');
     assert.equal(await boost.getAttribute('aria-label'), '开启快速动效');
     assert.equal(await nativeParts.first().evaluate((el) => getComputedStyle(el).opacity), '1');
-    assert.match(await nativeParts.first().evaluate((el) => getComputedStyle(el).transitionDuration), /0\.18s/);
+    assert.match(await nativeParts.first().evaluate((el) => getComputedStyle(el).transitionDuration), /0\.16s/);
 
     await boost.click();
     await page.waitForTimeout(60);
@@ -164,7 +164,7 @@ test('boost notice fades the native model row, restarts on rapid clicks, and can
       const parts = document.querySelectorAll('[data-ces-menu="root"] [data-ces-row="model"] > [data-ces-native]');
       return parts.length > 0 && [...parts].every((el) => getComputedStyle(el).opacity === '0');
     });
-    assert.match(await notice.evaluate((el) => getComputedStyle(el).transitionDuration), /0\.18s/);
+    assert.match(await notice.evaluate((el) => getComputedStyle(el).transitionDuration), /0\.15s/);
 
     // The overlay cannot intercept the host's actual model-row click.
     await row.click();
@@ -218,7 +218,7 @@ test('seven display levels map to native IDs, retain aliases, scope sessions, an
     assert.equal(await slider.getAttribute('aria-valuemax'), '6');
     assert.equal(await page.locator('[data-ces-part="tick"]').count(), 7);
     assert.equal(await slider.getAttribute('aria-valuetext'), 'High (high)');
-    assert.equal(await page.locator('[data-ces-part="level"]').getAttribute('title'), 'High (high)');
+    assert.equal(await page.locator('[data-ces-part="level"]').textContent(), 'High (high)');
     assert.deepEqual(await page.evaluate(() => {
       const s = JSON.parse(localStorage.getItem('dsh-codex-effort-slider.settings'));
       return [s.v, s.motion, s.reachedTicks];
@@ -231,7 +231,7 @@ test('seven display levels map to native IDs, retain aliases, scope sessions, an
       const track = getComputedStyle(el.parentElement);
       return { width: box.width, height: box.height, radius: css.borderRadius, cornerShape: css.cornerShape, background: css.backgroundColor, trackCornerShape: track.cornerShape };
     });
-    assert.deepEqual(shape, { width: 36, height: 36, radius: '50%', cornerShape: 'superellipse(1)', background: 'rgb(255, 255, 255)', trackCornerShape: 'superellipse(1)' });
+    assert.deepEqual(shape, { width: 28, height: 28, radius: '50%', cornerShape: 'superellipse(1)', background: 'rgb(255, 255, 255)', trackCornerShape: 'superellipse(1)' });
 
     const root = page.locator('.ces-inline[data-ces-part="root"]');
     const boost = page.locator('[data-ces-part="boost"]');
@@ -239,18 +239,20 @@ test('seven display levels map to native IDs, retain aliases, scope sessions, an
       const css = getComputedStyle(el), icon = getComputedStyle(el.querySelector('svg'));
       return { background: css.backgroundColor, radius: css.borderRadius, cornerShape: css.cornerShape, fill: icon.fill, stroke: icon.stroke };
     });
-    assert.equal(lightning.background, 'rgba(127, 127, 127, 0.08)');
-    assert.equal(lightning.radius, '9px');
+    assert.equal(lightning.background, 'rgba(0, 0, 0, 0)');
+    assert.equal(lightning.radius, '8px');
     assert.equal(lightning.cornerShape, 'superellipse(1)');
-    assert.equal(lightning.fill, 'rgb(149, 149, 152)');
-    assert.equal(lightning.stroke, 'none');
+    assert.equal(lightning.fill, 'none');
+    assert.equal(lightning.stroke, 'rgb(105, 105, 105)');
     const selectionsBeforeBoost = await page.evaluate(() => window.__fixture.selections.length);
     assert.equal(await boost.getAttribute('aria-pressed'), 'false');
     await boost.focus();
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('[data-ces-part="boost"]')?.getAttribute('aria-pressed') === 'true');
     assert.equal(await root.getAttribute('data-boost'), '1');
-    assert.equal(await root.evaluate((el) => getComputedStyle(el).getPropertyValue('--ces-boost').trim()), '1.8');
+    await boost.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    assert.equal(await boost.locator('svg').evaluate(el => getComputedStyle(el).fill), 'rgb(120, 71, 160)');
+    assert.equal(await root.evaluate((el) => getComputedStyle(el).getPropertyValue('--ces-boost').trim()), '3.5');
     assert.equal(await page.evaluate(() => window.__fixture.selections.length), selectionsBeforeBoost, 'boost must not submit a native effort selection');
     assert.equal(await page.locator('[data-ces-menu="root"]').count(), 1, 'boost activation must not trigger the native row');
     await boost.click();
@@ -259,10 +261,10 @@ test('seven display levels map to native IDs, retain aliases, scope sessions, an
 
     const expected = [
       { key: 'Home', label: 'Off', id: 'off', request: true },
-      { key: 'ArrowRight', label: 'Low', id: 'low', request: true },
+      { key: 'ArrowRight', label: 'Light', id: 'low', request: true },
       { key: 'ArrowRight', label: 'Medium', id: 'low', request: false },
       { key: 'ArrowRight', label: 'High', id: 'high', request: true },
-      { key: 'ArrowRight', label: 'XHigh', id: 'high', request: false },
+      { key: 'ArrowRight', label: 'Extra High', id: 'high', request: false },
       { key: 'ArrowRight', label: 'Max', id: 'max', request: true },
       { key: 'ArrowRight', label: 'Ultra', id: 'max', request: false },
     ];
@@ -279,17 +281,19 @@ test('seven display levels map to native IDs, retain aliases, scope sessions, an
         await page.waitForTimeout(150);
         assert.equal(await page.evaluate(() => window.__fixture.selections.length), requested, `${item.label} is an alias of native ${item.id}`);
       }
+      await page.locator('.ces-level').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
       assert.equal(await slider.getAttribute('aria-valuenow'), String(index));
-      assert.equal(await page.locator('[data-ces-part="level"]').getAttribute('title'), `${item.label} (${item.id})`);
+      assert.equal(await page.locator('[data-ces-part="level"]').textContent(), `${item.label} (${item.id})`);
       if (item.label === 'Ultra') {
+        await page.waitForFunction(() => document.querySelector('[data-ces-part="root"]').style.getPropertyValue('--ces-energy') === '1');
         assert.equal(await root.getAttribute('data-energy'), '1', 'Ultra alone enables purple energy');
         assert.equal(await page.locator('[data-ces-part="fill"]').getAttribute('data-fill'), 'energy');
-        assert.equal(await page.locator('[data-ces-part="level"]').evaluate((el) => getComputedStyle(el).color), 'rgb(139, 92, 246)');
-        assert.ok(await page.locator('[data-ces-part="star"]').count() > 0, 'Ultra renders purple stars');
+        assert.equal(await page.locator('[data-ces-part="level"]').evaluate((el) => getComputedStyle(el).color), 'rgb(118, 56, 206)');
+        assert.equal(await page.locator('[data-ces-part="star"]').count(), 22, 'Ultra renders purple stars');
       } else {
         assert.equal(await root.getAttribute('data-energy'), '0', `${item.label} keeps purple energy off`);
         assert.equal(await page.locator('[data-ces-part="fill"]').getAttribute('data-fill'), item.label === 'Off' ? 'gray' : 'blue', `${item.label} fill remains gray/blue`);
-        const expectedColor = item.label === 'Off' ? 'rgb(149, 149, 152)' : 'rgb(77, 127, 247)';
+        const expectedColor = item.label === 'Off' ? 'rgb(105, 105, 105)' : 'rgb(24, 91, 184)';
         assert.equal(await page.locator('[data-ces-part="level"]').evaluate((el) => getComputedStyle(el).color), expectedColor, `${item.label} uses its gray/blue text color`);
         assert.equal(await page.locator('[data-ces-part="star"]').count(), 0, `${item.label} has no purple stars`);
       }
@@ -316,9 +320,9 @@ test('seven display levels map to native IDs, retain aliases, scope sessions, an
     await page.waitForFunction(() => document.querySelector('[data-ces-part="track"]')?.getAttribute('aria-valuetext') === 'Ultra (max)');
     await slider.focus();
     const backwardSelectionStart = await page.evaluate(() => window.__fixture.selections.length);
-    for (const label of ['Max', 'XHigh', 'High', 'Medium']) {
+    for (const label of ['Max', 'Extra High', 'High', 'Medium']) {
       await page.keyboard.press('ArrowLeft');
-      const id = label === 'Ultra' || label === 'Max' ? 'max' : label === 'XHigh' || label === 'High' ? 'high' : 'low';
+      const id = label === 'Max' ? 'max' : label === 'Extra High' || label === 'High' ? 'high' : 'low';
       await page.waitForFunction((value) => document.querySelector('[data-ces-part="track"]')?.getAttribute('aria-valuetext') === value, `${label} (${id})`);
     }
     await page.waitForFunction((count) => window.__fixture.selections.length === count, backwardSelectionStart + 2);
@@ -335,7 +339,7 @@ test('seven display levels map to native IDs, retain aliases, scope sessions, an
     await boost.focus();
     await page.keyboard.press('Space');
     await page.waitForFunction(() => document.querySelector('[data-ces-part="boost"]')?.getAttribute('aria-pressed') === 'true');
-    assert.equal(await root.evaluate((el) => getComputedStyle(el).getPropertyValue('--ces-boost').trim()), '1.8');
+    assert.equal(await root.evaluate((el) => getComputedStyle(el).getPropertyValue('--ces-boost').trim()), '3.5');
     assert.equal(await page.locator('[data-ces-part="dust"]').count(), 7);
     const dustTransformBefore = await page.locator('[data-ces-part="dust"]').first().evaluate((el) => el.style.transform);
     await page.waitForTimeout(250);
@@ -424,8 +428,8 @@ test('native pointer capture loss settles once, foreign pointers cannot take ove
     await page.waitForFunction(() => window.__fixture.effort === 'off');
     const before = await page.evaluate(() => window.__fixture.selections.length);
     const box = await slider.boundingBox();
-    const right = box.x + box.width - 18;
-    const left = box.x + 18;
+    const right = box.x + box.width - 14;
+    const left = box.x + 14;
     const y = box.y + box.height / 2;
     await slider.evaluate((el) => {
       el.addEventListener('pointerdown', (event) => { if (event.isTrusted) window.__testPointerId = event.pointerId; });
@@ -482,6 +486,159 @@ test('native pointer capture loss settles once, foreign pointers cannot take ove
     await context.close();
   }
 });
+
+test('Persistent arms on hold, cancels on retreat or touch cancellation and commits only on release', async () => {
+  const { context, page } = await pageWithPlugin({ goal: true, hasTouch: true });
+  try {
+    await page.getByRole('button', { name: 'Select model' }).click();
+    const slider = page.getByRole('slider');
+    const draft = () => page.evaluate(() => window.__fixture.draft);
+    const menu = page.locator('[data-ces-menu="root"]');
+    await page.waitForFunction(() => document.querySelector('[data-ces-menu="root"]')?.offsetHeight === 96);
+    const before = await slider.boundingBox();
+    assert.equal(await menu.evaluate(el => el.offsetWidth), 254);
+    assert.equal(before.height, 24);
+    await slider.press('End');
+    await page.waitForFunction(() => window.__fixture.effort === 'max');
+    await page.waitForFunction(() => document.querySelector('[data-ces-menu="root"]').offsetHeight === 120);
+    assert.ok(Math.abs((await slider.boundingBox()).y - before.y) < 1, 'Ultra expands upward without displacing the pointer');
+    const x = before.x + before.width, y = before.y + before.height / 2;
+    const touch = await context.newCDPSession(page);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: x - 14, y }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1, x: x + 19, y }] });
+    await page.waitForSelector('[data-persistent="1"]');
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await page.waitForSelector('[data-persistent="0"][data-drag="0"]');
+    assert.equal(await page.evaluate(() => window.__fixture.commandAttempts), 0);
+    assert.equal(await draft(), '', 'system cancellation cannot activate an armed Goal');
+
+    // Dragging away from the separate button must not turn into a click.
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: x + 20, y }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1, x: x + 20, y: y + 90 }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    assert.equal(await page.evaluate(() => window.__fixture.commandAttempts), 0);
+
+    await page.mouse.move(x - 14, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 19, y, { steps: 5 });
+    await page.waitForSelector('[data-link="hold"]');
+    assert.equal(await draft(), '');
+    await page.mouse.move(x - 14, y);
+    await page.mouse.up();
+    await page.waitForTimeout(1050);
+    assert.equal(await draft(), '', 'pulling back cancels the hold timer');
+    await page.mouse.down();
+    await page.mouse.move(x + 19, y, { steps: 5 });
+    await page.waitForSelector('[data-persistent="1"]');
+    assert.equal(await draft(), '', 'armed, still previewing');
+    await page.mouse.up();
+    await page.waitForFunction(() => window.__fixture.phase === 'claimed');
+    assert.equal(await draft(), '/goal');
+    assert.equal(await slider.getAttribute('aria-valuetext'), 'Persistent (max)');
+    const caption = page.locator('[data-ces-caption="Persistent"]');
+    await caption.waitFor();
+    const metrics = await caption.evaluate(el => {
+      const model = el.previousElementSibling.getBoundingClientRect(), name = el.getBoundingClientRect();
+      return [model.height, name.height, Math.abs(model.y - name.y), getComputedStyle(el, '::after').content];
+    });
+    assert.deepEqual(metrics, [20, 20, 0, '"Persistent"'], 'model and effort share one aligned text line');
+    assert.equal(await page.locator('[data-ces-part="star"]').count(), 30);
+    await page.getByRole('button', { name: 'Persistent' }).click();
+    assert.equal(await draft(), '', 'only remove a command the plugin inserted');
+    await page.waitForSelector('[data-ces-caption="Ultra"]');
+    await page.mouse.move(before.x + 14, y);
+    await page.mouse.down();
+    await page.locator('.ces-set').waitFor();
+    await page.mouse.up();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => window.__fixture.effort), 'max', 'opening settings cancels the drag');
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Select model');
+    assert.equal(await page.evaluate(() => window.__fixture.messages), 0);
+  } finally { await context.close(); }
+});
+
+test('Persistent follows the native command across sessions and preserves edits on toggle and effort changes', async () => {
+  const { context, page } = await pageWithPlugin({ goal: true });
+  try {
+    await page.getByRole('button', { name: 'Select model' }).click();
+    const infinity = page.getByRole('button', { name: 'Persistent' });
+    await infinity.press('Enter');
+    await page.waitForFunction(() => window.__fixture.phase === 'claimed');
+    await page.evaluate(() => { window.__fixtureRender('session-2'); });
+    await page.waitForSelector('#official-model-session-2-menu [aria-valuetext="High (high)"]');
+    assert.equal(await page.evaluate(() => window.__fixtureSessions.get('session-2').draft), '');
+    await page.evaluate(() => { window.__fixtureRender(); });
+    await page.waitForSelector('#official-model-session-1-menu [aria-valuetext="Persistent (max)"]');
+    assert.equal(await page.evaluate(() => window.__fixture.commandAttempts), 1, 'returning does not reinsert the command');
+    await page.evaluate(() => window.__fixture.setDraft('/goal keep this'));
+    await infinity.click();
+    await page.waitForSelector('.ces-error');
+    assert.equal(await page.evaluate(() => window.__fixture.draft), '/goal keep this');
+    await page.evaluate(() => { window.__fixture.selectionGate = Promise.withResolvers(); });
+    await page.getByRole('slider').press('Home');
+    await infinity.click();
+    await page.waitForSelector('[data-persistent="1"][data-busy="1"]');
+    await page.getByRole('button', {name:'Select model'}).click();
+    await page.evaluate(() => window.__fixture.selectionGate.resolve());
+    await page.waitForFunction(() => window.__fixture.effort === 'off');
+    assert.deepEqual(await page.evaluate(() => window.__fixture.selections.map(s => s.reasoningEffort)), ['max','off']);
+    assert.equal(await page.evaluate(() => window.__fixture.draft), '/goal keep this');
+    assert.equal(await page.evaluate(() => window.__fixture.messages), 0);
+  } finally { await context.close(); }
+});
+
+test('Goal cancels before writing on an edit, a new selection or a closed menu', async () => {
+  const { context, page } = await pageWithPlugin({ goal: true });
+  try {
+    const trigger = page.getByRole('button', { name: 'Select model' });
+    const infinity = page.getByRole('button', { name: 'Persistent' });
+    await trigger.click();
+    await page.evaluate(() => { window.__fixture.claimGate = Promise.withResolvers(); });
+    await infinity.click();
+    await page.evaluate(() => {
+      window.__fixture.setDraft('unsent');
+      window.__fixture.claimGate.resolve();
+    });
+    await page.waitForSelector('.ces-error');
+    await infinity.click();
+    assert.equal(await page.evaluate(() => window.__fixture.draft), 'unsent');
+    await page.evaluate(() => {
+      window.__fixture.setDraft('');
+      window.__fixture.claimGate = Promise.withResolvers();
+    });
+    await infinity.click();
+    await page.getByRole('slider').press('Home');
+    await page.waitForFunction(() => window.__fixture.effort === 'off');
+    await infinity.click();
+    await trigger.click();
+    await page.evaluate(() => window.__fixture.claimGate.resolve());
+    assert.deepEqual(await page.evaluate(() => window.__fixture.selections.map(v => v.reasoningEffort)), ['off']);
+    assert.equal(await page.evaluate(() => window.__fixture.commandAttempts), 0);
+    assert.equal(await page.evaluate(() => window.__fixture.messages), 0);
+  } finally { await context.close(); }
+});
+
+for (const action of ['close', 'edit']) {
+  test(`Persistent drops a queued Max selection on ${action} before the current selection finishes`, async () => {
+    const { context, page } = await pageWithPlugin({ goal: true });
+    try {
+      const trigger = page.getByRole('button', { name: 'Select model' });
+      await trigger.click();
+      await page.evaluate(() => { window.__fixture.selectionGate = Promise.withResolvers(); });
+      await page.getByRole('slider').press('Home');
+      await page.getByRole('button', { name: 'Persistent' }).click();
+      await page.waitForSelector('[data-persistent="1"][data-busy="1"]');
+      assert.equal(await page.evaluate(() => window.__fixture.pending.reasoningEffort), 'off');
+      if (action === 'close') await trigger.click();
+      else await page.evaluate(() => window.__fixture.setDraft('unfinished'));
+      await page.evaluate(() => window.__fixture.selectionGate.resolve());
+      await page.waitForFunction(() => !window.__fixture.pending);
+      assert.deepEqual(await page.evaluate(() => window.__fixture.selections.map(v => v.reasoningEffort)), ['off']);
+      assert.equal(await page.evaluate(() => window.__fixture.draft), action === 'close' ? '' : 'unfinished');
+      assert.equal(await page.evaluate(() => window.__fixture.commandAttempts), 0);
+    } finally { await context.close(); }
+  });
+}
 
 test('capture light and dark native menu layouts at the supported viewport and scale matrix', async () => {
   const out = path.join(ROOT, '.work', 'browser-layouts');
