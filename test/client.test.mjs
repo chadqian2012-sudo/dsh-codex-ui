@@ -10,7 +10,7 @@
  *   · 找不到锚点/不是自己的会话就**什么都不做**（fail-open，官方菜单绝不受影响）
  *   · 结构上不存在消息注入这条路
  */
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_MODEL, createDocument, createFakeHost, createOfficialMenu, loadBundle, settle, wait } from "./harness.mjs";
 
@@ -196,22 +196,21 @@ section("1. 接线与产物");
   ok(internals.CSS.indexOf(".ces-track") > 0, "[1] 样式里有轨道规则");
 }
 
-section("2. 只动那一行：加高、折行、不碰官方原有内容");
+section("2. 滑条和原生按钮并列，不覆盖宿主的行内样式");
 {
   const { menu, react, internals } = await setup();
   const row = menu.effortRow;
-  eq(row.style.paddingTop, internals.ROW_PADDING_BLOCK, "[2] 那一行的上内距被加高");
-  eq(row.style.paddingBottom, internals.ROW_PADDING_BLOCK, "[2] 下内距同样加高");
-  eq(row.style.height, "auto", "[2] 取消官方固定 34px 高（否则放不下滑条）");
-  eq(row.style.flexWrap, "wrap", "[2] 允许折行，让滑条落到第二行");
+  eq(row.getAttribute("data-ces-row"), "effort", "[2] 官方行已识别");
+  eq(row.style.height, undefined, "[2] 不写宿主按钮高度");
+  eq(row.style.flexWrap, undefined, "[2] 不改变宿主按钮的布局属性");
   eq(row.getAttribute("role"), "menuitem", "[2] 官方 role 没被动过");
   eq(row.children.filter((child) => child.tagName === "SPAN").length, 2, "[2] 官方原有的两个 span（label/value）都还在");
   eq(row.children.filter((child) => child.tagName === "SVG").length, 1, "[2] 官方 chevron 还在");
   ok(officialRowText(row).indexOf("推理等级") >= 0, "[2] 官方文案原样保留");
 
   const host_ = react.find("host");
-  ok(host_ !== null, "[2] 滑条容器被 append 进那一行");
-  eq(host_.parentNode, row, "[2] 容器的父节点就是官方那一行");
+  ok(host_ !== null, "[2] 菜单内包含滑条");
+  eq(host_.parentNode, menu.menu, "[2] 不把可交互的滑条或按钮嵌进原生按钮");
   eq(react.portalHosts.length, 3, "[2] 滑条、header 与模型提示各有一个 portal");
   ok(react.portalHosts.includes(host_), "[2] 滑条 portal 的目标就是 effort 行容器");
   eq(react.find("boost").parentNode.parentNode, menu.menu.querySelector('[data-ces-part="header-host"]'), "[2] boost 与重置控件挂在官方菜单 header host");
@@ -234,7 +233,7 @@ section("2a. 七个 UI 档位映射到四个 native ID，并隔离 alias 状态"
 {
   const c = await setup({ host: { effort: "low" } });
   const levels = c.internals.levelsOf(c.host.store.getSnapshot());
-  eq(levels.map((level) => level.name).join(","), "Off,Low,Medium,High,XHigh,Max,Ultra", "[2a] 完整 native 能力显示七个固定 canonical 名");
+  eq(levels.map((level) => level.name).join(","), "Off,Light,Medium,High,Extra High,Max,Ultra", "[2a] 完整 native 能力显示七个固定 canonical 名");
   eq(levels.map((level) => level.id).join(","), "off,low,low,high,high,max,max", "[2a] 七档只映射到真实 native ID");
 
   track(c.react).fire("onKeyDown", { key: "ArrowRight" });
@@ -250,7 +249,7 @@ section("2a. 七个 UI 档位映射到四个 native ID，并隔离 alias 状态"
   eq(c.react.find("track").getAttribute("aria-valuetext"), "High (high)", "[2a] 外部 native 改档清掉旧 alias 并显示 canonical");
   c.host.store.set({ ...c.host.store.getSnapshot(), current: { ...c.host.store.getSnapshot().current, reasoningEffort: "low" } });
   await settle();
-  eq(c.react.find("track").getAttribute("aria-valuetext"), "Low (low)", "[2a] 返回 low 后不会复用过期 Medium alias");
+  eq(c.react.find("track").getAttribute("aria-valuetext"), "Light (low)", "[2a] 返回 low 后不会复用过期 Medium alias");
 
   const fullCapabilities = c.host.store.getSnapshot();
   const changedCapabilities = {
@@ -283,7 +282,7 @@ section("2a. 七个 UI 档位映射到四个 native ID，并隔离 alias 状态"
 
   for (const aliasCase of [
     { effort: "low", key: "ArrowRight", expected: "Medium (low)" },
-    { effort: "high", key: "ArrowRight", expected: "XHigh (high)" },
+    { effort: "high", key: "ArrowRight", expected: "Extra High (high)" },
     { effort: "max", key: "End", expected: "Ultra (max)" },
   ]) {
     const alias = await setup({ host: { effort: aliasCase.effort } });
@@ -353,10 +352,10 @@ section("2b. boost 可键鼠切换、只改视觉并保留原生能量级别");
   near(high.internals.speedFor(1), 2, "[2b] 最高档基础速度公式保持纯数学口径");
   near(high.internals.starSpeedFor(maxLevel, 5 / 6, true), 1.6, "[2b] Max boost 提高灰尘速率以保持实际时长");
   near(high.internals.starSpeedFor(ultraLevel, 1, false), 2, "[2b] Ultra 基础速度保持 2×");
-  near(high.internals.starSpeedFor(ultraLevel, 1, true), 3.6, "[2b] Ultra boost 提速到 3.6×");
+  near(high.internals.starSpeedFor(ultraLevel, 1, true), 7, "[2b] Ultra 闪电开启后主流速度为原速的 3.5 倍");
   high.react.find("boost").fire("onClick", { stopPropagation() {} });
   await settle();
-  eq(high.react.find("root").style["--ces-boost"], "1.8", "[2b] boost 状态写入 1.8× 视觉变量");
+  eq(high.react.find("root").style["--ces-boost"], "3.5", "[2b] boost 标出主流速倍率");
   eq(high.react.find("root").getAttribute("data-energy"), "0", "[2b] Max 不显示紫色能量");
   ok(high.react.findAll("star").length === 0 && high.react.findAll("dust").length > 0, "[2b] Max boost 使用灰色星尘");
   eq(high.host.selects.length, 0, "[2b] 高阶 boost 也不写模型 API");
@@ -365,27 +364,26 @@ section("2b. boost 可键鼠切换、只改视觉并保留原生能量级别");
   off.react.find("boost").fire("onClick", { stopPropagation() {} });
   await settle();
   eq(off.react.findAll("dust").length, 0, "[2b] Off boost 仍保持灰色静态且无星尘");
-  ok(high.internals.CSS.includes("max-width:36px!important") && high.internals.CSS.includes("border-radius:50%!important"), "[2b] knob CSS 用重要规则锁定正方尺寸与圆形半径");
-  eq(high.react.find("knob").style.width, "36px", "[2b] knob inline 宽度锁定 36px");
+  ok(high.internals.CSS.includes("width:28px!important") && high.internals.CSS.includes("border-radius:50%!important"), "[2b] knob CSS 用重要规则锁定正方尺寸与圆形半径");
+  eq(high.react.find("knob").style.width, "28px", "[2b] knob inline 宽度锁定 28px");
   eq(high.react.find("knob").style.borderRadius, "50%", "[2b] knob inline radius 锁定圆形");
 }
 
 section("2c. 顶头适配：旋钮与滑条同高，且两端都不越界");
 {
   const { react, internals, host } = await setup();
-  eq(internals.KNOB_SIZE, 36, "[2b] 旋钮直径 = 36px");
-  eq(internals.TRACK_HEIGHT, 32, "[2b] 轨道高度 = 32px");
+  eq(internals.KNOB_SIZE, 28, "[2b] 旋钮直径 = 28px");
+  eq(internals.TRACK_HEIGHT, 24, "[2b] 轨道高度 = 24px");
   eq(internals.KNOB_RADIUS, internals.KNOB_SIZE / 2, "[2b] 半径 = 直径的一半");
-  eq(internals.knobOffsetOf(0), "calc(18px + 0 * (100% - 36px))", "[2b] pct=0 时圆心落在左端半径处");
-  eq(internals.knobOffsetOf(1), "calc(18px + 1 * (100% - 36px))", "[2b] pct=1 时圆心落在右端半径处");
+  eq(internals.knobOffsetOf(0), "calc(14px + 0 * (100% - 28px))", "[2b] pct=0 时圆心落在左端半径处");
+  eq(internals.knobOffsetOf(1), "calc(14px + 1 * (100% - 28px))", "[2b] pct=1 时圆心落在右端半径处");
   ok(internals.CSS.indexOf(".ces-knob{") > 0, "[2b] 有旋钮规则");
-  const knobCss = internals.CSS.slice(internals.CSS.indexOf(".ces-knob{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-knob{")));
-  ok(knobCss.indexOf("border-radius:50%") > 0, "[2b] 旋钮是正圆（border-radius:50%）");
-  ok(knobCss.indexOf("corner-shape:round!important") > 0, "[2b] 宿主圆角形状不覆盖旋钮的标准圆角");
-  ok(knobCss.indexOf(`width:${internals.KNOB_SIZE}px!important;min-width:${internals.KNOB_SIZE}px!important`) > 0, "[2b] 旋钮用重要尺寸规则保持正方形（配合 50% 圆角才是圆）");
-  ok(knobCss.indexOf(`margin:${-internals.KNOB_RADIUS}px 0 0 ${-internals.KNOB_RADIUS}px`) > 0, "[2b] 用 margin 把圆心对准计算出的 left");
+  const knobCss = internals.CSS.match(/\.ces-knob,\.ces-infinity\{([^}]+)\}/)[1];
+  ok(knobCss.includes("border-radius:50%") && knobCss.includes("corner-shape:round!important"), "[2b] 标准圆角覆盖 superellipse");
+  ok(knobCss.includes(`width:${internals.KNOB_SIZE}px!important;height:${internals.KNOB_SIZE}px!important`), "[2b] 旋钮和无限按钮同为正方形");
+  ok(internals.CSS.includes(`margin:${-internals.KNOB_RADIUS}px`), "[2b] 圆心对齐刻度");
   const trackCss = internals.CSS.slice(internals.CSS.indexOf(".ces-track{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-track{")));
-  ok(trackCss.indexOf("height:32px") > 0, "[2b] 轨道自身高度保持 32px");
+  ok(trackCss.indexOf("height:24px") > 0, "[2b] 轨道自身高度保持 24px");
 
   // 指针映射与视觉几何一致：拖到最左必定命中第一档（而不是因为内缩差一点点）
   {
@@ -469,7 +467,7 @@ section("3. 认不出锚点 / 不该动手时，官方菜单原样不动（fail-
 section("4. 关闭菜单 → 官方那一行逐个还原");
 {
   const { menu, react } = await setup();
-  eq(menu.effortRow.style.paddingTop, "10px", "[4] 打开时确实改了（前置条件）");
+  eq(menu.effortRow.getAttribute("data-ces-row"), "effort", "[4] 打开时确实改了（前置条件）");
   const injected = react.find("host");
   ok(injected !== null, "[4] 容器在里面（前置条件）");
 
@@ -483,10 +481,8 @@ section("4. 关闭菜单 → 官方那一行逐个还原");
   bundle.flushObservers();
   await settle();
   eq(menu2.effortRow.style.paddingTop ?? "", "", "[4] 关菜单后上内距还原");
-  eq(menu2.effortRow.style.paddingBottom, "", "[4] 下内距还原");
-  eq(menu2.effortRow.style.height, "", "[4] 高度还原（回到官方 34px）");
-  eq(menu2.effortRow.style.flexWrap, "", "[4] 折行还原");
-  eq(menu2.effortRow.querySelectorAll('[data-ces-part="host"]').length, 0, "[4] 注入的容器被摘掉");
+  eq(menu2.effortRow.getAttribute("data-ces-row"), null, "[4] 原生行标记已清除");
+  eq(menu2.menu.querySelectorAll('[data-ces-part="host"]').length, 0, "[4] 注入的容器被摘掉");
   eq(menu2.effortRow.querySelectorAll("span").length, 2, "[4] 官方内容仍然完好");
   ok(react2.portalHosts.length === 0, "[4] portal 已清空");
 }
@@ -500,7 +496,7 @@ section("4b. 进入模型子面板时清理 root 标记与滑条，返回后重�
   eq(menu.menu.getAttribute("data-ces-menu"), "models", "[4b] 官方模型列表面板被标记 models");
   eq(menu.menu.getAttribute("role"), "group", "[4b] harness 使用官方 root group 结构");
   ok(menu.menu.contains(menu.modelPane.querySelector('span[data-provider-id="deepseek"][data-model-id="deepseek-v41-flash"]')), "[4b] 模拟模型项同时含 provider/model 身份");
-  eq(menu.effortRow.style.height, "", "[4b] 进入 models pane 后还原 effort 行高度");
+  eq(menu.effortRow.style.height, undefined, "[4b] 进入 models pane 后还原 effort 行高度");
   eq(menu.effortRow.querySelectorAll('[data-ces-part="host"]').length, 0, "[4b] models pane 内不残留滑条 host");
   menu.showRoot();
   bundle.flushObservers();
@@ -509,20 +505,15 @@ section("4b. 进入模型子面板时清理 root 标记与滑条，返回后重�
   ok(react.find("track") !== null, "[4b] 返回 root 后滑条重新挂载");
 }
 
-section("5. 拖动**跨档即写回**（拖到哪档就变成哪一档），松手再确认一次");
+section("5. 中间档只预览，松手提交一次");
 {
   const { menu, react, host } = await setup();
-  track(react).fire("onPointerDown", { clientX: 20 + (300 - 40) / 3, pointerId: 1 }); // 按有效行程落在 low 档中心
+  track(react).fire("onPointerDown", { clientX: 14 + (300 - 28) / 3, pointerId: 1 }); // 按有效行程落在 low 档中心
   await wait(180);
-  // ⚠️ 契约：拖动期**只在跨过档位边界的那一刻**写回一次（不是原来的每 120ms 一次）。
-  //    用户要的是"拖到哪档就变成哪一档"（官方那一行的档位文字随手走）；
-  //    但每秒 8 次写回会让「已生效档位」在拖动中不停变化 → 与滞后的引擎位置不同步 → 抽搐。
-  eq(host.selects.length, 1, "[5] 拖动跨到新档位即写回一次（跨档触发，不是每 120ms 一次）");
-  eq(host.selects[0].reasoningEffort, "low", "[5] 写回的就是指针所在那一档（low）");
-
+  eq(host.selects.length, 0, "[5] 按住超过旧的节流时间也不改会话");
   track(react).fire("onPointerUp", {});
   await settle();
-  eq(host.selects.length, 1, "[5] 松手时同档位去重，不重复写");
+  eq(host.selects.length, 1, "[5] 松手只提交一次");
   eq(JSON.stringify(host.selects[0]), JSON.stringify({
     provider: "deepseek",
     model: "deepseek-v41-flash",
@@ -557,7 +548,7 @@ section("5b. 重置模型默认档位，并让在途操作按最后意图串行�
     return Promise.resolve({ ok: true });
   } } });
 
-  track(ctx.react).fire("onPointerDown", { clientX: 20 + (300 - 40) / 3, pointerId: 4 });
+  track(ctx.react).fire("onPointerDown", { clientX: 14 + (300 - 28) / 3, pointerId: 4 });
   track(ctx.react).fire("onPointerUp", { pointerId: 4 }); // 先让 low 成为在途提交
   await settle();
   eq(ctx.host.selects.length, 1, "[5b] 拖动松手后第一笔已在途");
@@ -578,7 +569,7 @@ section("5b. 重置模型默认档位，并让在途操作按最后意图串行�
 section("5c. 卸载会取消尚未发出的写回");
 {
   const ctx = await setup();
-  track(ctx.react).fire("onPointerDown", { clientX: 20 + (300 - 40) / 3, pointerId: 5 });
+  track(ctx.react).fire("onPointerDown", { clientX: 14 + (300 - 28) / 3, pointerId: 5 });
   ctx.react.unmount();
   await wait(150);
   eq(ctx.host.selects.length, 0, "[5c] 卸载清掉降频队列，不在卸载后提交");
@@ -617,12 +608,12 @@ section("5d. 同组件切换 session 时隔离旧会话 optimistic、busy 与写
   bundle.react.updateProps({ sessionId: "session-b" });
   ok(bundle.react.find("track").getAttribute("aria-valuetext") !== "Ultra (max)", "[5d] 切换后的首个渲染不泄漏 A 的 alias");
   await settle();
-  eq(bundle.react.find("track").getAttribute("aria-valuetext"), "Low (low)", "[5d] 稳定渲染继续显示 session B 的 Low");
+  eq(bundle.react.find("track").getAttribute("aria-valuetext"), "Light (low)", "[5d] 稳定渲染继续显示 session B 的 Low");
   eq(bundle.react.find("root").getAttribute("data-busy"), "0", "[5d] 切换 session 清除旧 busy 状态");
 
   resolveSessionA({ ok: true });
   await settle(16);
-  eq(bundle.react.find("track").getAttribute("aria-valuetext"), "Low (low)", "[5d] A 的旧 promise 完成不污染 B 的显示");
+  eq(bundle.react.find("track").getAttribute("aria-valuetext"), "Light (low)", "[5d] A 的旧 promise 完成不污染 B 的显示");
   eq(bundle.react.find("root").getAttribute("data-busy"), "0", "[5d] A 的旧 promise 不恢复 busy 状态");
   eq(hostA.selects.length, 1, "[5d] A 的旧队列在切 scope 时丢弃，不补发 off");
   eq(hostB.selects.length, 0, "[5d] 只切换读取 session B，不向 B 提交旧意图");
@@ -716,6 +707,16 @@ section("5f. select 已 resolve 但目录快照未确认时，乐观值仍按 de
   }
 }
 
+{
+  const delayed = await setup({ host: { effort: "off", select: () => Promise.resolve({ ok: true }) } });
+  track(delayed.react).fire("onKeyDown", { key: "End" });
+  await settle();
+  track(delayed.react).fire("onKeyDown", { key: "Home" });
+  await settle();
+  eq(delayed.host.selects.map(s => s.reasoningEffort).join(","), "max,off", "[5f] 旧快照不能吞掉后选的 Off");
+  delayed.react.unmount();
+}
+
 section("5g. 超时只转发最后排队意图一次，旧 rejection 不影响新 flight");
 {
   let hostGeneration = 0;
@@ -746,7 +747,7 @@ section("5g. 超时只转发最后排队意图一次，旧 rejection 不影响�
     track(ctx.react).fire("onKeyDown", { key: "ArrowRight" }); // 最新意图覆盖成 Low。
     await fakeTimers.drainMicrotasks();
     eq(ctx.host.selects.length, 1, "[5g] 第一笔在途期间只保留队列意图");
-    eq(ctx.react.find("track").getAttribute("aria-valuetext"), "Low (low)", "[5g] 超时前显示最后排队的 Low");
+    eq(ctx.react.find("track").getAttribute("aria-valuetext"), "Light (low)", "[5g] 超时前显示最后排队的 Low");
 
     await fakeTimers.advanceBy(10000);
     eq(ctx.host.selects.length, 2, "[5g] watchdog 只额外发出一笔最新 select");
@@ -758,14 +759,14 @@ section("5g. 超时只转发最后排队意图一次，旧 rejection 不影响�
     await fakeTimers.drainMicrotasks();
     eq(ctx.host.selects.length, 2, "[5g] 旧 rejection 不重复 flush");
     eq(ctx.react.find("root").getAttribute("data-busy"), "1", "[5g] 旧 rejection 不清除最新 flight busy");
-    eq(ctx.react.find("track").getAttribute("aria-valuetext"), "Low (low)", "[5g] 旧 rejection 不回滚最新乐观值");
+    eq(ctx.react.find("track").getAttribute("aria-valuetext"), "Light (low)", "[5g] 旧 rejection 不回滚最新乐观值");
     ok(String(ctx.react.find("error")?.textContent || "").includes("宿主尚未确认结果"), "[5g] 旧 rejection 不覆盖 watchdog 提示");
 
     deferred[1].resolve();
     await fakeTimers.drainMicrotasks();
     eq(ctx.host.selects.length, 2, "[5g] 最新请求完成后没有额外重试");
     eq(ctx.react.find("root").getAttribute("data-busy"), "0", "[5g] 最新请求完成后释放 busy");
-    eq(ctx.react.find("track").getAttribute("aria-valuetext"), "Low (low)", "[5g] 最新请求完成后快照确认 Low");
+    eq(ctx.react.find("track").getAttribute("aria-valuetext"), "Light (low)", "[5g] 最新请求完成后快照确认 Low");
 
     const dedupe = await setup({ host: { select: () => new Promise(() => {}) } });
     track(dedupe.react).fire("onKeyDown", { key: "End" });
@@ -790,7 +791,7 @@ section("5g. 超时只转发最后排队意图一次，旧 rejection 不影响�
   }
 }
 
-section("5h. 模型切换重置旧降频计时器，新模型重新等待完整窗口");
+section("5h. 模型切换丢弃预览，松手只提交新会话的档位");
 {
   const fakeTimers = installFakeTimers();
   let ctx;
@@ -798,7 +799,7 @@ section("5h. 模型切换重置旧降频计时器，新模型重新等待完整�
     ctx = await setup({ reducedMotion: true });
     track(ctx.react).fire("onPointerDown", { clientX: 290, pointerId: 21 }); // A 的非立即 max 意图。
     await fakeTimers.drainMicrotasks();
-    eq(ctx.host.selects.length, 0, "[5h] 模型 A 的意图先进入降频队列");
+    eq(ctx.host.selects.length, 0, "[5h] 模型 A 仅预览");
 
     const snapshot = ctx.host.store.getSnapshot();
     const nextModel = { ...DEFAULT_MODEL, id: "deepseek-v41-flash-next", name: "Next Model" };
@@ -811,18 +812,15 @@ section("5h. 模型切换重置旧降频计时器，新模型重新等待完整�
     };
     ctx.host.store.set(nextSnapshot);
     await fakeTimers.drainMicrotasks(); // modelIdentity cleanup discards A's queued write.
-    await fakeTimers.advanceBy(50);
-
-    track(ctx.react).fire("onPointerDown", { clientX: 0, pointerId: 22 }); // B's non-immediate Off intent.
+    track(ctx.react).fire("onPointerUp", { pointerId: 21 });
     await fakeTimers.drainMicrotasks();
-    eq(ctx.host.selects.length, 0, "[5h] 模型 B 的新意图进入自己的降频队列");
-
-    await fakeTimers.advanceBy(70); // t=120: A 的旧 deadline would have fired here.
-    eq(ctx.host.selects.length, 0, "[5h] 旧模型的 deadline 不会提前 flush B 的意图");
-    await fakeTimers.advanceBy(49);
-    eq(ctx.host.selects.length, 0, "[5h] B 的意图在自身 120ms 窗口结束前不发送");
-    await fakeTimers.advanceBy(1);
-    eq(ctx.host.selects.length, 1, "[5h] B 的完整 120ms 窗口结束后发送一次");
+    eq(ctx.host.selects.length, 0, "[5h] 旧模型的松手事件无效");
+    track(ctx.react).fire("onPointerDown", { clientX: 0, pointerId: 22 });
+    await fakeTimers.advanceBy(500);
+    eq(ctx.host.selects.length, 0, "[5h] 长按不产生中间写入");
+    track(ctx.react).fire("onPointerUp", { pointerId: 22 });
+    await fakeTimers.drainMicrotasks();
+    eq(ctx.host.selects.length, 1, "[5h] 新模型只在松手时提交");
     eq(ctx.host.selects[0].model, nextModel.id, "[5h] 写回绑定新模型 B");
     eq(ctx.host.selects[0].reasoningEffort, "off", "[5h] 写回 B 用户选择的 Off");
   } finally {
@@ -863,7 +861,7 @@ section("7. 键盘可达 + 去重/限频/在途合并");
   const { react, host } = await setup();
   track(react).fire("onKeyDown", { key: "ArrowRight" });
   await settle();
-  eq(react.find("track").getAttribute("aria-valuetext"), "XHigh (high)", "[7] 右方向键可以选中 XHigh alias");
+  eq(react.find("track").getAttribute("aria-valuetext"), "Extra High (high)", "[7] 右方向键可以选中 XHigh alias");
   eq(host.selects.length, 0, "[7] High→XHigh 映射相同 native ID，不写重复 select");
   track(react).fire("onKeyDown", { key: "End" });
   await settle();
@@ -951,7 +949,7 @@ section("8. 失败不谎报、不崩、能自愈");
   c.host.ctx.modelDirectories.directoryFor = () => c.host.directory;
   await wait(300);
   await settle(14);
-  eq(c.menu.effortRow.style.paddingTop, "10px", "[8] 目录恢复后滑条自己挂上（起步期抖动不会变永久失效）");
+  eq(c.menu.effortRow.getAttribute("data-ces-row"), "effort", "[8] 目录恢复后滑条自己挂上（起步期抖动不会变永久失效）");
   ok(c.react.find("track") !== null, "[8] 自愈出来的是完好的滑条");
 }
 
@@ -979,25 +977,25 @@ section("10. 基础运动与星场数学（Mapped 非 Ultra 档位由 Ultra 专�
   await runFrames(ctx10);
   await settle();
   const T = internals.ENERGY_START; // 1/3：第二档
-  const H = internals.ENERGY_END; // 2/3：high 档（4 档模型）
+  const H = 2 / 3;
   // 当前映射档位在 Ultra；紫色效果限定于这个 displayKey。
   eq(react.find("root").getAttribute("data-energy"), "1", "[10] Ultra 档：能量层已开启");
   near(Number(react.find("root").style["--ces-energy"]), 1, "[10] Ultra 档能量强度 = 1", 1e-6);
   eq(react.findAll("particle").length, internals.PARTICLES.length, "[10] Ultra 档：全部粒子出现");
-  ok(internals.fillBackgroundFor(H).indexOf("linear-gradient(90deg, rgb(77,127,247), rgb(147,51,234))") === 0, "[10] high 档填充是**左蓝右紫**渐变");
-  eq(react.find("fill").style.background, "rgb(77,127,247)", "[10] Ultra 底层填充保持蓝色，由能量层平滑显紫");
+  ok(internals.CSS.includes(".ces-fill{background:var(--ces-accent)}"), "[10] Ultra 保留蓝色底层");
+  ok(internals.CSS.includes("--ces-accent:#4084f2"), "[10] 轨道填充为录屏蓝色");
   eq(react.find("energy").style.width, react.find("fill").style.width, "[10] 能量条宽度 = 填充宽度（未达到的部分不显示能量条）");
   // ── 动画统一：**所有出现粒子的档位**都用同一套星空（横穿 + 不消失 + 亮度即大小）
   eq(react.findAll("star").length, internals.PARTICLES.length, "[10] Ultra 使用完整星空轨道");
   eq(react.findAll("particle").length, internals.PARTICLES.length, "[10] Ultra 全部星星出现");
   ok(internals.CSS.indexOf(".ces-particle") < 0 && internals.CSS.indexOf("@keyframes ces-drift") < 0, "[10] 旧的短掠过那套 CSS 已经彻底移除（只剩星空）");
-  ok(internals.CSS.indexOf("@keyframes ces-star-sweep") < 0 && internals.CSS.indexOf("--ces-dy") < 0, "[10] 星尘由相位驱动，不再用 CSS keyframe，也没有上下位移");
+  ok(internals.CSS.indexOf("@keyframes ces-star-sweep") < 0 && internals.CSS.indexOf("--ces-dy") < 0, "[10] 星尘由相位驱动，不再用 CSS keyframe，绕行点的相位独立");
   ok(internals.CSS.indexOf("--ces-streak") < 0 && SOURCE.indexOf("streakWidthFor") < 0, "[10] 星痕那套（横向拉伸）已经回退");
   const starDotCss = internals.CSS.slice(internals.CSS.indexOf(".ces-star__dot{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-star__dot{")));
-  ok(starDotCss.indexOf("width:3px;height:3px") > 0, "[10] 星星是 3px 圆点（等宽高）");
+  ok(starDotCss.indexOf("width:2.4px;height:2.4px") > 0, "[10] 星星是 2.4px 圆点（等宽高）");
   ok(starDotCss.indexOf("border-radius:50%") > 0, "[10] 星星是圆的");
   ok(starDotCss.indexOf("opacity:var(--ces-b,1)") > 0 && starDotCss.indexOf("transform:scale(var(--ces-b,1))") > 0, "[10] 亮度即大小（同一个 --ces-b）");
-  eq(internals.BASE_SPEEDUP, 4, "[10] 全局速率 ×4（低于 MAX 的旧口径保留为常量）");
+  eq(internals.STARFIELD_BOOST, 3.5, "[10] 闪电让主流与椭圆组快 3.5 倍");
   ok(internals.PARTICLES.length <= 32, `[10] 粒子总数 ${internals.PARTICLES.length} ≤ 32（性能预算）`);
   ok(internals.PARTICLES.every((p) => p.dy === undefined && p.dx === undefined), "[10] 粒子模型里没有上下/短掠过位移字段了");
 
@@ -1010,11 +1008,9 @@ section("10. 基础运动与星场数学（Mapped 非 Ultra 档位由 Ultra 专�
   near(internals.starLayerOpacityFor(1), 1, "[10] MAX 档星星层 = 1（和之前一致，不动已经满意的观感）", 1e-6);
   near(internals.starLayerOpacityFor(1 / 3), 0.6, "[10] 能量起点处星星层 = 0.6", 1e-6);
 
-  // ── 速度变化保留：位置越快，横穿时长越短（MAX 3s ↔ high 6s）
-  near(internals.starDurationFor(0, internals.speedFor(1)), internals.STARFIELD_DURATION_MEAN, "[10] MAX 档横穿时长 = 基准 3s", 0.2);
-  near(internals.starDurationFor(0, internals.speedFor(H)), internals.STARFIELD_DURATION_MEAN * 2, "[10] high 档横穿约 6s（单星允许 ±8% 浮动）", internals.STARFIELD_DURATION_MEAN * 2 * 0.08 + 0.01);
+  near(internals.starDurationFor(internals.speedFor(1)), 1 / .15, "[10] Ultra 每秒流过 15% 的填充区");
+  near(internals.starDurationFor(7), 1 / .525, "[10] 快速模式每秒流过 52.5% 的填充区");
   ok(react.findAll("star")[0].style.animationDuration === undefined, "[10] 不再给星星内联 CSS 动画时长");
-  ok(internals.starDurationFor(0, internals.speedFor(1)) < internals.starDurationFor(0, internals.speedFor(H)), "[10] MAX 比 high 流动更快");
 
   // 第二档（low，pct=1/3）：纯蓝、没有粒子、没有星云
   await pressAndSettle(ctx10, internals.KNOB_RADIUS + T * (300 - 2 * internals.KNOB_RADIUS));
@@ -1022,18 +1018,9 @@ section("10. 基础运动与星场数学（Mapped 非 Ultra 档位由 Ultra 专�
   eq(react.find("root").getAttribute("data-energy"), "0", "[10] 第二档：能量层关闭");
   eq(react.find("root").style["--ces-energy"], "0", "[10] 能量强度 0");
   eq(react.findAll("particle").length, 0, "[10] 第二档没有粒子（干净蓝）");
-  eq(react.find("fill").style.background, "rgb(77,127,247)", "[10] 第二档填充保持纯蓝");
-
-  // ── 颜色渐变：第一档到第二档为蓝色，再往右逐渐变紫变深
-  eq(internals.fillColorFor(0), "rgb(77,127,247)", "[10] pct=0 蓝");
-  eq(internals.fillColorFor(T), "rgb(77,127,247)", "[10] 第一档到第二档之间恒为蓝色");
-  eq(internals.fillColorFor(H), "rgb(147,51,234)", "[10] high 档（2/3）为紫");
-  eq(internals.fillColorFor(1), "rgb(76,29,149)", "[10] 最高档为深紫");
-  const midColor = internals.fillColorFor((T + H) / 2);
-  ok(midColor !== internals.fillColorFor(T) && midColor !== internals.fillColorFor(H), `[10] 蓝紫之间是插值（${midColor}）`);
-  const deep1 = internals.fillColorFor(0.8).match(/\d+/g).map(Number);
-  const deep2 = internals.fillColorFor(1).match(/\d+/g).map(Number);
-  ok(deep2[2] < deep1[2], "[10] 越往右蓝色分量越小（越深）");
+  eq(react.find("fill").getAttribute("data-fill"), "blue", "[10] 第二档填充保持纯蓝");
+  ok(internals.CSS.includes("linear-gradient(108deg,#3040c9,#7140d9"), "[10] Ultra 流光含蓝紫渐变");
+  ok(internals.CSS.includes("#260852"), "[10] Persistent 含深紫暗带");
 
   // ── 能量强度 / 粒子密度：第二档以前 0，之后渐入到 1
   eq(internals.energyFor(T), 0, "[10] 第二档：能量 0（纯蓝，没有紫色星云）");
@@ -1070,11 +1057,10 @@ section("10. 基础运动与星场数学（Mapped 非 Ultra 档位由 Ultra 专�
   eq(react.find("root").getAttribute("data-energy"), "1", "[10] 最高档：能量层开启");
   eq(react.find("root").style["--ces-energy"], "1", "[10] 最高档能量强度 = 1");
   eq(react.findAll("particle").length, internals.PARTICLES.length, "[10] 最高档粒子全出（渲染一致）");
-  ok(internals.fillBackgroundFor(1).indexOf("linear-gradient(90deg, rgb(77,127,247), rgb(76,29,149))") === 0, "[10] 最高档填充是左蓝右深紫");
   eq(react.find("energy").style.width, react.find("fill").style.width, "[10] 最高档能量条仍然只覆盖已填充段");
   ok(react.find("sweep") !== null, "[10] 有扫光层");
-  ok(internals.CSS.indexOf("transform:translateX(100%);animation:ces-sweep") > 0, "[10] 扫光方向也改成从右往左");
-  eq(menu.effortRow.style.boxShadow, "", "[10] 官方那一行不再描紫色边框");
+  ok(internals.CSS.indexOf("animation:ces-nebula") > 0, "[10] 渐变使用缓动的星云");
+  eq(menu.effortRow.style.boxShadow, undefined, "[10] 官方那一行不再描紫色边框");
 
   // ── 星空逻辑（不消失 / 亮度随机 / 越亮越大 / 速率随位置变化）
   eq(react.findAll("star").length, internals.PARTICLES.length, "[10] MAX：外层星空轨道 = 粒子数");
@@ -1082,73 +1068,44 @@ section("10. 基础运动与星场数学（Mapped 非 Ultra 档位由 Ultra 专�
   const wrapperMax = react.findAll("star")[0];
   ok(typeof wrapperMax.style.transform === "string", "[10] MAX：星星初始位置以 transform 渲染");
   ok(wrapperMax.style.animationDuration === undefined && wrapperMax.style.animationDelay === undefined, "[10] MAX：不依赖 CSS animation duration/delay");
-  // ── B：各星速度只差 ±8%（原来是 2.16×，会追尾成团）
-  eq(internals.STARFIELD_DURATION_SPREAD, 0.08, "[10] B：时长浮动 = ±8%");
-  const starDurations = internals.PARTICLES.map((_, i) => internals.starDurationFor(i, internals.MAX_SPEED_FACTOR));
-  const starMin = Math.min(...starDurations);
-  const starMax = Math.max(...starDurations);
-  near((starMin + starMax) / 2, internals.STARFIELD_DURATION_MEAN, "[10] B：时长均值 = STARFIELD_DURATION_MEAN", 0.02);
-  ok(starMax / starMin <= 1.18, `[10] B：最快/最慢 ≤1.18×（实测 ${(starMax / starMin).toFixed(3)}×，原来是 2.16×）`);
-  ok(new Set(starDurations.map((d) => d.toFixed(4))).size > 15, "[10] B：时长仍然有差异（不是所有星一个值）");
-  const clock = internals.createStarfieldClock(internals.PARTICLES.length);
-  const phases0 = clock.phases();
-  const phasesHigh = clock.advance(0.05, internals.speedFor(H)).slice();
-  const phasesHighCopy = clock.phases();
-  ok(phases0.every((p, i) => Math.abs(p - internals.PARTICLES[i].phase) < 1e-12), "[10] 相位时钟从确定性粒子初相位开始");
-  ok(phasesHigh.every((p, i) => Math.abs(p - ((phases0[i] + 0.05 / internals.starDurationFor(i, internals.speedFor(H))) % 1)) < 1e-12), "[10] high 速度按各星周期连续积分相位");
-  phasesHighCopy[0] = -10;
-  ok(clock.phases()[0] >= 0 && clock.phases()[0] < 1, "[10] phases() 返回副本，不泄漏内部状态");
-  const phasesMax = clock.advance(0.05, internals.speedFor(1));
-  ok(phasesMax.every((p, i) => Math.abs(p - ((phasesHigh[i] + 0.05 / internals.starDurationFor(i, internals.speedFor(1))) % 1)) < 1e-12), "[10] high→max 只改变之后的积分率，变速瞬间不重设相位");
-  const normalUltraClock = internals.createStarfieldClock(internals.PARTICLES.length);
-  const boostedUltraClock = internals.createStarfieldClock(internals.PARTICLES.length);
-  const normalInitial = normalUltraClock.phases();
-  const boostedInitial = boostedUltraClock.phases();
-  eq(JSON.stringify(boostedInitial), JSON.stringify(normalInitial), "[10] Ultra boost 从相同星场初相位开始");
-  const normalUltraPhases = normalUltraClock.advance(0.05, 2);
-  const boostedUltraPhases = boostedUltraClock.advance(0.05, 3.6);
-  ok(normalUltraPhases.every((p, i) => Math.abs(p - ((normalInitial[i] + 0.05 / internals.starDurationFor(i, 2)) % 1)) < 1e-12), "[10] Ultra 基础 2× 速度按周期积分相位");
-  ok(boostedUltraPhases.every((p, i) => Math.abs(p - ((boostedInitial[i] + 0.05 / internals.starDurationFor(i, 3.6)) % 1)) < 1e-12), "[10] Ultra boost 3.6× 速度按周期积分相位");
-  const normalDuration = internals.starDurationFor(0, 2);
-  const boostedDuration = internals.starDurationFor(0, 3.6);
-  near(normalDuration / boostedDuration, 1.8, "[10] Ultra boost 横穿时长缩短至基础速度的 1/1.8");
-  const normalAdvance = normalUltraPhases[0] - normalInitial[0] < 0 ? normalUltraPhases[0] + 1 - normalInitial[0] : normalUltraPhases[0] - normalInitial[0];
-  const boostedAdvance = boostedUltraPhases[0] - boostedInitial[0] < 0 ? boostedUltraPhases[0] + 1 - boostedInitial[0] : boostedUltraPhases[0] - boostedInitial[0];
-  near(boostedAdvance / normalAdvance, 1.8, "[10] 同一初相位下 Ultra boost 相位推进快 1.8×");
-  eq(internals.createStarfieldClock(0).phases().length, 0, "[10] 空星场时钟保持空数组");
+  // Check phase continuity at a speed change and the two independent clocks.
+  const clock = Object.assign(internals.createStarfieldClock(), { speed: 2, slowdown: 1 });
+  for (let i = 0; i < 60; i++) clock.advance(1 / 60);
+  near(clock.travel, .15, "[10] 一秒横移 15%");
+  near(clock.spin, 2 * Math.PI / 3, "[10] 小圈每三秒一周");
+  clock.boost = true;
+  const beforeBoost = clock.travel;
+  clock.advance(0);
+  eq(clock.travel, beforeBoost, "[10] 闪电开启不跳相位");
+  for (let i = 0; i < 60; i++) clock.advance(1 / 60);
+  const { travel, spin, time } = clock;
+  clock.advance(.05);
+  near((clock.travel - travel) / .05, .525, "[10] 主流快 3.5 倍", 1e-5);
+  near((clock.spin - spin) / .05, 1.8 * 2 * Math.PI / 3, "[10] 小圈快 1.8 倍", 1e-5);
+  near((clock.time - time) / .05, 3.5, "[10] Persistent 绕转快 3.5 倍", 1e-5);
+  clock.slowdown = 2.6;
+  clock.advance(1);
+  near(clock.time - time, 3.5 * (.05 + .1 / 2.6), "[10] 简洁模式放缓且后台返回不会跨越整秒", 1e-5);
   const rafStar = react.findAll("star")[0];
   const transformBeforeRaf = rafStar.style.transform;
   ctx10.flushFrames(2, 16);
   ok(rafStar.style.transform !== transformBeforeRaf, "[10] 原生 rAF 帧直接更新星星 transform");
-  // ── C：高度 = 随机排列的等距槽位，且与相位**解耦**（不能排成一条斜线）
-  const heights = internals.PARTICLES.map((p) => p.y);
-  const phases = internals.PARTICLES.map((p) => p.phase);
-  eq(new Set(heights.map((y) => y.toFixed(4))).size, internals.PARTICLES.length, "[10] C：22 颗星的高度互不重合");
-  ok(heights.every((y) => y >= 8 && y <= 92), "[10] C：高度铺在 8%~92%（用满轨道高度）");
-  // 相关系数：早期版本高度与相位取同一个数 → 实测 0.999，22 颗排成一条斜线（用户反馈"太规整"）
-  const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
-  const mx = mean(phases);
-  const my = mean(heights);
-  let sxy = 0;
-  let sxx = 0;
-  let syy = 0;
-  for (let i = 0; i < phases.length; i += 1) {
-    sxy += (phases[i] - mx) * (heights[i] - my);
-    sxx += (phases[i] - mx) ** 2;
-    syy += (heights[i] - my) ** 2;
-  }
-  const corr = sxy / Math.sqrt(sxx * syy);
-  ok(Math.abs(corr) < 0.35, `[10] C：高度与相位解耦（相关系数 ${corr.toFixed(3)}，旧版 0.999 = 一条斜线）`);
-  // 相位相邻（会一直并排在轨道上走）的两颗，高度必须拉开
-  const order = internals.PARTICLES.map((p, i) => ({ i, phase: p.phase })).sort((a, b) => a.phase - b.phase).map((o) => o.i);
-  let minNeighbourGap = Infinity;
-  for (let k = 1; k < order.length; k += 1) {
-    minNeighbourGap = Math.min(minNeighbourGap, Math.abs(heights[order[k]] - heights[order[k - 1]]));
-  }
-  ok(minNeighbourGap >= 12, `[10] C：相位相邻的两颗纵向至少差 ${minNeighbourGap.toFixed(1)}% 轨道高（≥12% 才不会并坨）`);
-  // 兜底路径也必须是合法排列（步长 5 与 22 互质）
-  const fallback = Array.from({ length: 22 }, (_, i) => (i * 5) % 22);
-  eq(new Set(fallback).size, 22, "[10] C：兜底排列确实是 22 个互不相同的槽");
+  // Sample the same particle in screen coordinates over time.
+  const at = (i, time, orbit = 0) => internals.placeStar({}, i, { travel: time * .15, time, spin: time * 2 * Math.PI / 3, orbit });
+  const coords = style => style.transform.match(/(-?[\d.]+)%.*?,(-?[\d.]+)px,0/).slice(1).map(Number);
+  const points = internals.PARTICLES.map((_, i) => coords(at(i, 0)));
+  eq(points.length, 22, "[10] Ultra 有 17 个直线光点和 5 个小圈光点");
+  ok(points.slice(0,17).every(([x,y], i) => {
+    const [x1,y1] = coords(at(i,.1));
+    return Math.abs((x - x1 + 100) % 100 - 1.5) < .002 && y1 === y && Math.abs(y) < 7;
+  }), "[10] 直线星点向左匀速流动，轨道边缘有留白");
+  ok(points.slice(17).every((_, i) => at(17+i,0).transform === at(17+i,3).transform), "[10] 五个小圈回到原位");
+  const oval = Array.from({length:30}, (_,i) => coords(at(i,0,1)));
+  ok(oval.every(([x,y]) => x > -100 && x < 0 && Math.abs(y) < 12), "[10] 椭圆位于整条滑轨内");
+  ok(oval.every(([x,y],i) => {
+    const [x1,y1] = coords(at(i,.1,1));
+    return (x + 53.7) * y1 - (x1 + 53.7) * y > 0;
+  }), "[10] Persistent 的光点沿屏幕顺时针转动");
   ok(internals.CSS.indexOf("will-change:transform,opacity") > 0, "[10] 星星 transform/opacity 由直接渲染更新");
   const starCss = internals.CSS.slice(internals.CSS.indexOf(".ces-star{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-star{")));
   ok(starCss.indexOf("left:0;right:0") > 0, "[10] 星空轨道 = 整条轨道宽（横穿）");
@@ -1166,7 +1123,7 @@ section("10. 基础运动与星场数学（Mapped 非 Ultra 档位由 Ultra 专�
     JSON.stringify(brightness),
     "[10] 换一次渲染亮度序列完全一致（没有 Math.random）",
   );
-  const positions = react.findAll("star").map((n) => Number(/translate3d\((-?[\d.]+)%/.exec(n.style.transform)?.[1] ?? NaN));
+  const positions = react.findAll("star").map((n) => Number(/translate3d\((?:calc\()?(-?[\d.]+)%/.exec(n.style.transform)?.[1] ?? NaN));
   ok(positions.every(Number.isFinite), "[10] 初始星位使用有效 transform");
   ok(new Set(positions.map((p) => p.toFixed(1))).size > 8, "[10] 初始相位铺开（均匀穿流）");
 
@@ -1180,7 +1137,7 @@ section("10. 基础运动与星场数学（Mapped 非 Ultra 档位由 Ultra 专�
   track(react).fire("onPointerUp", {});
   await settle();
 
-  eq(JSON.stringify(internals.PARTICLES), JSON.stringify(internals.PARTICLES), "[10] 粒子参数每次一致");
+  eq(JSON.stringify(internals.PARTICLES), JSON.stringify(another.internals.PARTICLES), "[10] 粒子参数每次一致");
   ok(CODE.indexOf("Math.random") < 0, "[10] 代码里没有 Math.random");
   ok(SOURCE.indexOf("requestAnimationFrame(tick)") > 0, "[10] 星尘使用局部 rAF 驱动");
   ok(host.selects.length >= 1, "[10] 这一段的所有拖动都真的写回了宿主");
@@ -1201,7 +1158,7 @@ section("10. 基础运动与星场数学（Mapped 非 Ultra 档位由 Ultra 专�
   eq(transition.react.find("root").getAttribute("data-energy"), "0", "[10] 回到 Max 后紫色能量完全归零");
 }
 
-section("10b. 系统「减少动态效果」下是放缓，不是冻住");
+section("10b. 系统减少动态效果时保留静态星点");
 {
   const normal = await setup({ host: { effort: "max" } });
   track(normal.react).fire("onKeyDown", { key: "End" });
@@ -1213,22 +1170,23 @@ section("10b. 系统「减少动态效果」下是放缓，不是冻住");
   ok(star.style.animationDuration === undefined && star.style.animationDelay === undefined, "[10b] 星尘不使用 CSS 动画计时");
   ok(normal.internals.CSS.indexOf("animation-duration:var(") < 0 && normal.internals.CSS.indexOf("animation-delay:var(") < 0, "[10b] 样式表里不再用变量传动画计时（那正是相位失效的原因）");
   eq(normal.react.find("root").getAttribute("data-motion"), "full", "[10b] 正常模式标记 full");
-  ok(String(normal.react.find("track").getAttribute("title")).indexOf("减少动态效果") < 0, "[10b] 正常模式 title 不提系统设置");
-
-  // ⚠️ 默认已改为「完整动画」（用户要求）：系统即使开着「减少动态效果」，默认也走完整动画。
-  //    「快速动画」是**用户可选**的弱化档（其参数组在 19 节覆盖）。
+  ok(normal.react.find("track").getAttribute("aria-keyshortcuts").includes("Shift+F10"), "[10b] 声明设置快捷键");
   const reduced = await setup({ reducedMotion: true, host: { effort: "max" } });
   track(reduced.react).fire("onKeyDown", { key: "End" });
   await runFrames(reduced);
   await settle();
   eq(reduced.react.find("root").getAttribute("data-motion"), "full", "[10b] 默认「完整动画」→ 即便系统要求减少动态也标记 full");
-  ok(String(reduced.react.find("track").getAttribute("title")).indexOf("减少动态效果") < 0, "[10b] 默认下 title 不加「已放缓」提示");
+  eq(reduced.react.find("track").getAttribute("title"), null, "[10b] 悬停不显示原生系统气泡");
   eq(reduced.react.findAll("star").length, 22, "[10b] Ultra 星空照常存在");
-  eq(reduced.react.findAll("star")[0].style.transform, star.style.transform, "[10b] 默认完整动画下初相位与系统 reduced-motion 无关");
+  const reducedStar = reduced.react.findAll("star")[0];
+  const still = reducedStar.style.transform;
+  reduced.flushFrames(4, 16);
+  eq(reducedStar.style.transform, still, "[10b] 减少动态时星尘没有持续漂移");
+  eq(still, reduced.internals.placeStar({}, 0, reduced.internals.createStarfieldClock()).transform, "[10b] 减少动态时保留初始星位");
   ok(reduced.internals.REDUCED_MOTION_SLOWDOWN > 1, "[10b] 「快速动画」档所用的放缓系数仍在（>1）");
 
   const css = reduced.internals.CSS;
-  ok(css.indexOf(".ces-energy__sweep{display:none}") > 0, "[10b] reduced-motion 收起扫光（最闪的那部分）");
+  ok(css.indexOf(".ces-energy__sweep,.ces-energy::after{animation:none}") > 0, "[10b] reduced-motion 收起扫光（最闪的那部分）");
   ok(!/\.ces-star\{animation:none\}/.test(css), "[10b] 星尘位置由 JS 相位时钟驱动");
 }
 
@@ -1243,25 +1201,7 @@ section("11. 结构上不存在消息注入（防同类插件的致命 bug）");
   ok(typeof plugin.apply === "function" && typeof plugin.inject !== "undefined", "[11] 导出面只有 apply/inject");
 }
 
-section("12. DOM 锚点契约（官方产物里必须还存在我依赖的语义属性）");
-{
-  const candidates = [
-    "F:/Work Space/DeepSeek Harness/_review/dsh-asar/dsh/node_modules/@deepseek-ai/dsh-client-ui-model-selection/lib/client.js",
-  ];
-  const official = candidates.find((path) => existsSync(path));
-  if (official === undefined) {
-    console.log("  --   跳过：本机没有解包出来的官方产物（_review/dsh-asar）");
-  } else {
-    const text = readFileSync(official, "utf8");
-    ok(text.indexOf('"aria-haspopup": "menu"') > 0, "[12] 官方席仍然有 aria-haspopup=menu");
-    ok(text.indexOf('"aria-expanded": open') > 0, "[12] 官方席仍然有 aria-expanded");
-    ok(text.indexOf("aria-controls") > 0 && text.indexOf("-menu`") > 0, "[12] 官方席仍然用 aria-controls 指向菜单 id");
-    ok(text.indexOf('role: "menuitem"') > 0, "[12] 根面板两行仍然是 role=menuitem");
-    ok(text.indexOf('"menu.effort": "推理等级"') > 0, "[12] 官方中文文案仍然是「推理等级」");
-    ok(text.indexOf('role: "menuitemradio"') > 0, "[12] 子面板仍然是 menuitemradio（我的结构判定靠这个区分）");
-    ok(text.indexOf('window.addEventListener("resize", place)') > 0, "[12] 官方菜单在 resize 时会重测位置（我加高后靠它重排）");
-  }
-}
+// Host-version contracts are exercised against the installed package by test/native-contract.mjs.
 
 section("13. 宿主半边（lib/index.js）");
 {
@@ -1285,23 +1225,19 @@ section("14. 官方数值文字（Ultra / High）的颜色");
 {
   const ctx14 = await setup();
   const { react, internals, menu } = ctx14;
-  const H = internals.ENERGY_END;
   // 只改颜色，一个字的文字都不碰
   eq(menu.effortValueEl.textContent, "High", "[14] 文字内容没被动过");
-  eq(menu.effortValueEl.style.color, "rgb(77,127,247)", "[14] High 档：官方数值文字保持蓝色");
+  eq(react.find("level").getAttribute("data-tone"), "normal", "[14] High 档使用普通色，原生行保留");
   ok(!menu.effortLabelEl.style.color, "[14] 官方标签（推理等级）的颜色不动");
   ok(!menu.modelValueEl.style.color, "[14] 另一行（模型）的数值颜色不动 —— 只碰推理等级那一行");
 
-  // 颜色随位置走：蓝 → 紫罗兰
-  eq(internals.valueColorFor(0), "rgb(77,127,247)", "[14] 最左端 = 蓝");
-  eq(internals.valueColorFor(1), "rgb(139,92,246)", "[14] 最高档 = 紫罗兰（不是看不见的深紫，也不是发虚的亮紫）");
-  const rgb = (s) => s.match(/\d+/g).map(Number);
-  const low = rgb(internals.valueColorFor(0));
-  const mid = rgb(internals.valueColorFor(H));
-  const top = rgb(internals.valueColorFor(1));
-  ok(mid[0] > low[0] && top[0] > mid[0], "[14] 红色分量单调上升（越往右越紫）");
-  ok(top[1] < low[1], "[14] 绿色分量下降（紫比蓝更冷）");
-  // 可读性：对白底与对深色底（#1b1c20）都要够，这条以后能挡住"挑了个看不见的颜色"
+  // Check the actual text colors on both shipped backgrounds.
+  const palette = selector => {
+    const start = internals.CSS.indexOf(selector);
+    const rule = internals.CSS.slice(start, internals.CSS.indexOf("}", start));
+    return Object.fromEntries([...rule.matchAll(/--ces-([a-z]+):#([a-f0-9]{6})/g)].map(([,key,color]) =>
+      [key,color.match(/../g).map(hex=>parseInt(hex,16))]));
+  };
   const luminance = (c) => {
     const f = (v) => {
       const s = v / 255;
@@ -1314,23 +1250,22 @@ section("14. 官方数值文字（Ultra / High）的颜色");
     const lb = luminance(b);
     return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
   };
-  const WHITE = [255, 255, 255];
-  const DARK_BG = [27, 28, 32];
-  ok(contrast(top, WHITE) >= 3, `[14] 最高档对白底对比度 ${contrast(top, WHITE).toFixed(2)}:1 ≥3（浅色主题读得清）`);
-  ok(contrast(top, DARK_BG) >= 3, `[14] 最高档对深色底对比度 ${contrast(top, DARK_BG).toFixed(2)}:1 ≥3（深色主题读得清）`);
-  ok(contrast(rgb(internals.valueColorFor(0)), WHITE) >= 3, "[14] 最左端的蓝对白底也够（≥3）");
-  const sum = (s) => rgb(s).reduce((a, b) => a + b, 0);
-  ok(sum(internals.valueColorFor(1)) > sum(internals.fillColorFor(1)), "[14] 数值颜色比填充末尾的深紫更亮（文字不能用深紫）");
-  ok(sum(internals.valueColorFor(1)) > sum(internals.valueColorFor(H)), "[14] 最高档比 high 更亮（越往右越通电）");
+  for (const selector of ["[data-ces-menu]{", "body[data-ds-dark-theme] [data-ces-menu]{"]) {
+    const colors = palette(selector);
+    for (const name of ["ink", "blue", "purple", "plum", "muted"]) {
+      const ratio = contrast(colors[name], colors.surface);
+      ok(ratio >= 4.5, "[14] " + selector + " " + name + " 文字对比度 " + ratio.toFixed(2));
+    }
+  }
 
   // 拖到 Ultra → 文字变成紫罗兰
   await pressAndSettle(ctx14, 300);
-  eq(menu.effortValueEl.style.color, "rgb(139,92,246)", "[14] 拖到 Ultra：文字直接变紫罗兰");
+  eq(react.find("level").getAttribute("data-tone"), "ultra", "[14] 拖到 Ultra：文字直接变紫罗兰");
   eq(menu.effortValueEl.textContent, "High", "[14] 文字内容仍然由官方自己管（没被我们改写）");
 
   // 关掉菜单 → 还原成原来的内联颜色（通常是空）
   const { menu: menu3, bundle } = await setup();
-  eq(menu3.effortValueEl.style.color, "rgb(77,127,247)", "[14] 关之前 High 仍显示蓝色（前置条件）");
+  eq(menu3.effortValueEl.style.color, undefined, "[14] 隐藏的原生数值没有被改色");
   menu3.close();
   bundle.flushObservers(); // 生产里靠 MutationObserver 触发（settle 不会跑它）
   await settle();
@@ -1347,11 +1282,10 @@ section("14. 官方数值文字（Ultra / High）的颜色");
 
 section("15. 收起态模型席按钮上的档位（点开之前就看得见）");
 {
-  const H = 2 / 3;
   // 关键场景：菜单**没打开**（aria-expanded=false）—— 滑条此时不注入，但席上的档位文字照样着色
   const closed = await setup({ menu: { open: false } });
   eq(closed.menu.seatEffortEl.textContent, "High", "[15] 席按钮上的档位文字没被动过");
-  eq(closed.menu.seatEffortEl.style.color, "rgb(77,127,247)", "[15] 收起态 High 保持蓝色");
+  eq(closed.menu.seatEffortEl.getAttribute("data-ces-caption"), "High", "[15] 收起按钮显示已提交的 High");
   ok(!closed.menu.seatLabelEl.style.color, "[15] 席上的模型名（DeepSeek-V41-Flash）颜色不动");
   eq(closed.menu.seatLabelEl.textContent, "DeepSeek-V41-Flash", "[15] 模型名文字没被动过");
   ok(closed.react.find("track") === null, "[15] 菜单没打开时不注入滑条（前置条件，说明上面那条不是靠滑条生效的）");
@@ -1362,11 +1296,11 @@ section("15. 收起态模型席按钮上的档位（点开之前就看得见）"
 
   // 拖动中：官方席显示的是**已生效**档位，所以它的颜色不该跟着草稿跑
   await pressAndSettle(ctx15, 300);
-  eq(menu.effortValueEl.style.color, "rgb(139,92,246)", "[15] 菜单里那一行跟着草稿变成 Ultra 色");
-  eq(menu.seatEffortEl.style.color, "rgb(77,127,247)", "[15] 席按钮仍按已生效 High 蓝色显示（拖动中不乱跳）");
+  eq(react.find("level").getAttribute("data-tone"), "ultra", "[15] 菜单里那一行跟着草稿变成 Ultra 色");
+  eq(menu.seatEffortEl.getAttribute("data-ces-caption"), "High", "[15] 拖动时收起按钮不跟草稿跳档");
   await releaseAndSettle(ctx15);
-  eq(menu.seatEffortEl.style.color, "rgb(139,92,246)", "[15] 提交后席按钮跟上 Ultra 色");
-  eq(menu.seatEffortEl.textContent, "High", "[15] 文字仍然由官方自己管（我们只改颜色）");
+  eq(menu.seatEffortEl.getAttribute("data-ces-caption"), "Ultra", "[15] 提交后收起按钮跟上 Ultra");
+  eq(menu.seatEffortEl.textContent, "High", "[15] 文字仍然由官方自己管（仅覆盖视觉显示）");
 
   // 官方重渲染换了那个节点 → 桥要重新抓到并补色
   const oldEl = menu.seatEffortEl;
@@ -1378,13 +1312,13 @@ section("15. 收起态模型席按钮上的档位（点开之前就看得见）"
   parent.appendChild(newNode);
   bundle.flushObservers();
   await settle();
-  eq(newNode.style.color, "rgb(139,92,246)", "[15] 官方换了节点后，新节点也被着色（桥重新抓取）");
-  eq(oldEl.style.color ?? "", "", "[15] 旧节点被还原后才放手（不留改动）");
+  eq(newNode.getAttribute("data-ces-caption"), "Ultra", "[15] 收起按钮重建后仍显示 Ultra");
+  eq(oldEl.getAttribute("data-ces-caption"), null, "[15] 还原旧节点");
 
   // 卸载组件 → 还原席按钮的颜色
   react.unmount();
   await settle();
-  eq(newNode.style.color ?? "", "", "[15] 组件卸载后席按钮颜色被还原");
+  eq(newNode.getAttribute("data-ces-caption"), null, "[15] 卸载后恢复原生按钮");
 
   // 认文字：给错的名字就不动（fail-open，绝不误伤别的文字）
   const other = await setup();
@@ -1406,31 +1340,28 @@ section("16. Off 档保持官方灰 + 刻度点更小更淡");
   ok(internals.isOffLevel({ name: "关闭" }), "[16] 中文同义写法也认");
   ok(!internals.isOffLevel(LOW), "[16] Low 不是 off 档");
   ok(!internals.isOffLevel(null) && !internals.isOffLevel(undefined), "[16] 空值不误判");
-  // 颜色：off 档给空串 = 不写内联色 = 官方原本的灰
-  eq(internals.valueColorFor(0, OFF), "", "[16] off 档 → 空串（不写内联色，保持官方灰）");
-  eq(internals.valueColorFor(0, LOW), "rgb(77,127,247)", "[16] 首档不是 off（比如只有 Low/High/Max）时照常给蓝");
-  eq(internals.valueColorFor(1, OFF), "", "[16] 即便位置在最右，只要档位是 off 就是灰的");
+  ok(internals.CSS.includes(".ces-inline[data-off='1'] .ces-fill{background:var(--ces-track)}"), "[16] Off 不显示蓝色填充");
 
   // 真场景：当前档位 = off，且席按钮上也写着 Off
   const off = await setup({ host: { effort: "off" }, menu: { effortLabel: "Off" } });
   eq(off.react.find("root").getAttribute("data-energy"), "0", "[16] off 档没有能量层（纯蓝、无星云无粒子）");
   eq(off.react.findAll("particle").length, 0, "[16] off 档没有粒子");
-  eq(off.menu.effortValueEl.style.color, "", "[16] 菜单里那一行的数值文字：灰（不写内联色）");
-  eq(off.menu.seatEffortEl.style.color, "", "[16] 收起态席按钮上的档位文字：灰（不写内联色）");
+  eq(off.react.find("level").getAttribute("data-tone"), "off", "[16] 菜单里那一行的数值文字：灰（不写内联色）");
+  eq(off.menu.seatEffortEl.style.color ?? "", "", "[16] 收起态席按钮上的档位文字：灰（不写内联色）");
   eq(off.menu.effortValueEl.textContent, "Off", "[16] 文字内容仍然是官方的");
   ok(!off.menu.seatLabelEl.style.color, "[16] 模型名依旧不动");
   // 拖到 Max 就恢复着色（确认"灰"只发生在 off 档）
   await pressAndSettle(off, 300);
-  eq(off.menu.effortValueEl.style.color, "rgb(139,92,246)", "[16] 拖到最右 Ultra：文字变紫罗兰");
-  eq(off.menu.seatEffortEl.style.color, "", "[16] 席按钮按已生效档位（仍是 off）→ 还是灰的");
+  eq(off.react.find("level").getAttribute("data-tone"), "ultra", "[16] 拖到最右 Ultra：文字变紫罗兰");
+  eq(off.menu.seatEffortEl.style.color ?? "", "", "[16] 席按钮按已生效档位（仍是 off）→ 还是灰的");
   await releaseAndSettle(off);
-  eq(off.menu.seatEffortEl.style.color, "rgb(139,92,246)", "[16] 提交后 Ultra 席按钮变紫罗兰");
+  eq(off.menu.seatEffortEl.getAttribute("data-ces-caption"), "Ultra", "[16] 提交后 Ultra 别名显示在按钮上");
 
   // 刻度点：更小更淡
   const tickCss = internals.CSS.slice(internals.CSS.indexOf(".ces-tick{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-tick{")));
-  ok(tickCss.indexOf("width:5.4px;height:5.4px") > 0, "[16] 刻度点 = 5.4px（更小）");
-  ok(tickCss.indexOf("28%,transparent") > 0, "[16] 未达到刻度使用 28% 低对比度");
-  ok(internals.CSS.indexOf(".ces-tick[data-on='1']{background:rgba(255,255,255,.5)}") > 0, "[16] 已达刻度 92% → 50% 白（更淡，不再和星星抢眼）");
+  ok(tickCss.indexOf("width:4px;height:4px") > 0, "[16] 刻度点 = 4px（更小）");
+  ok(tickCss.indexOf("background:#80808080") > 0, "[16] 未达到刻度采用半透明灰色");
+  ok(internals.CSS.indexOf(".ces-tick[data-on='1']{background:#ffffff66}") > 0, "[16] 已达刻度 40% 白（更淡，不再和星星抢眼）");
   const tickNodes = off.react.findAll("tick");
   ok(tickNodes.length >= 4, `[16] 4 档就有 4 个刻度点（实测 ${tickNodes.length}）`);
 }
@@ -1765,8 +1696,8 @@ section("19. 两种动画模式：简洁 / 完整，且都不受系统「减少�
     b.internals.writeSettings({ motion: mode });
     eq(a.react.find("root").getAttribute("data-motion"), b.react.find("root").getAttribute("data-motion"),
       `[19] ${mode}：系统开关不改变 data-motion`);
-    eq(String(a.react.find("track").getAttribute("title")), String(b.react.find("track").getAttribute("title")),
-      `[19] ${mode}：系统开关不改变提示文案`);
+    eq(a.react.find("track").getAttribute("aria-keyshortcuts"), b.react.find("track").getAttribute("aria-keyshortcuts"),
+      `[19] ${mode}：系统开关不改变键盘操作`);
     const drive = async (c) => {
       track(c.react).fire("onPointerDown", { clientX: 60, pointerId: 1 });
       await run(c, 4);
@@ -1777,7 +1708,7 @@ section("19. 两种动画模式：简洁 / 完整，且都不受系统「减少�
     eq(await drive(a), await drive(b), `[19] ${mode}：逐帧位置与系统设置无关`);
   }
 
-  // ⑤ 刻度点（默认隐藏，可切换）
+  // ⑤ 刻度点（默认亮白，可切换）
   eq(I.readSettings().reachedTicks, "highlight", "[19] 刻度点默认 = 亮白显示");
   I.writeSettings({ reachedTicks: "highlight" });
   eq(I.readSettings().reachedTicks, "highlight", "[19] 可切到亮白显示");
@@ -1974,7 +1905,7 @@ section("21. 官方菜单改档后，引擎必须跟随（防瞬移）");
       bundle, host, menu, react,
       track: () => { const n = react.find("track"); if (n) n.rect = { left: 0, top: 0, right: W, bottom: 28, width: W, height: 28 }; return n; },
       readPct: () => pctOf(react.find("knob").style.left),
-      at: (pct) => 20 + pct * (W - 40),
+      at: (pct) => bundle.plugin.__internals.KNOB_RADIUS + pct * (W - bundle.plugin.__internals.KNOB_SIZE),
       /** 模拟官方菜单改档：直接改共享 store（= ModelSelect 的 submit 效果） */
       officialSelectTo(id) {
         const snap = host.store.getSnapshot();
@@ -2223,7 +2154,7 @@ section("51. 快速动画（Codex 手感）：不跟手 + 一档一格 + 约 67m
     await pump(c, 24);
     near(pctOf(c), 1 / 6, "[51] 按下后停在 Low 档位格（1/6），而不是指针的 20%（不跟手）", 2e-2);
 
-    track(c.react).fire("onPointerMove", { clientX: 75, buttons: 1 });  // 25%，档内
+    track(c.react).fire("onPointerMove", { clientX: c.internals.KNOB_RADIUS + .21 * (300 - c.internals.KNOB_SIZE), buttons: 1 });  // 有效行程的 21%，档内
     await pump(c, 12);
     near(pctOf(c), 1 / 6, "[51] 档内小幅移动 → 旋钮不动（一格一格）", 2e-2);
 
