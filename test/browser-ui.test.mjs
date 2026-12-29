@@ -50,6 +50,11 @@ test('real React DOM integration follows root/model selection, keeps effort pick
     assert.equal(await page.locator('[data-ces-menu="root"] [role="menuitem"]').count(), 2);
     assert.equal(await page.locator('[data-ces-part="track"]').count(), 1);
     assert.equal(await page.locator('[data-ces-menu="root"]').evaluate((el) => getComputedStyle(el).borderRadius), '16px');
+    // DSH can replace just the native value or remove a portal on a menu refresh.
+    await page.locator('[data-ces-part="host"]').evaluate(el => el.remove());
+    await page.getByRole('slider').waitFor();
+    assert.equal(await page.getByRole('slider').count(), 1);
+    assert.equal(await page.locator('[data-ces-part="header-host"]').count(), 1);
 
     await page.getByRole('menuitem', { name: /模型/ }).click();
     await page.waitForSelector('[data-ces-menu="models"]');
