@@ -755,7 +755,9 @@ section("5g. 超时只转发最后排队意图一次，旧 rejection 不影响�
     eq(ctx.react.find("root").getAttribute("data-busy"), "0", "[5g] 最新请求完成后释放 busy");
     eq(ctx.react.find("track").getAttribute("aria-valuetext"), "Light (low)", "[5g] 最新请求完成后快照确认 Low");
 
-    const dedupe = await setup({ host: { select: () => new Promise(() => {}) } });
+    // The first request timed out locally, but it can still commit at the host.
+    const dedupe = await setup({ host: { select: (next) => next.reasoningEffort === "max"
+      ? new Promise(() => {}) : Promise.resolve({ ok: true }) } });
     track(dedupe.react).fire("onKeyDown", { key: "End" });
     await fakeTimers.drainMicrotasks();
     track(dedupe.react).fire("onKeyDown", { key: "Home" });
@@ -766,10 +768,10 @@ section("5g. 超时只转发最后排队意图一次，旧 rejection 不影响�
     }
     eq(dedupe.react.find("track").getAttribute("aria-valuetext"), "High (high)", "[5g] 最新排队意图回到快照已有的 High");
     await fakeTimers.advanceBy(10000);
-    eq(dedupe.host.selects.length, 1, "[5g] 已确认的最新目标去重，不额外提交");
-    eq(dedupe.react.find("root").getAttribute("data-busy"), "0", "[5g] dedupe 后释放 busy");
+    eq(dedupe.host.selects.map(s => s.reasoningEffort).join(","), "max,high", "[5g] 超时前的旧快照不能吞掉最后的 High");
+    eq(dedupe.react.find("root").getAttribute("data-busy"), "0", "[5g] 最后一笔确认后释放 busy");
     eq(dedupe.react.find("error"), null, "[5g] 快照已确认排队目标时清除不确定提示");
-    eq(dedupe.react.find("track").getAttribute("aria-valuetext"), "High (high)", "[5g] dedupe 后显示当前确认值");
+    eq(dedupe.react.find("track").getAttribute("aria-valuetext"), "High (high)", "[5g] 显示当前确认值");
     dedupe.react.unmount();
   } finally {
     if (ctx) ctx.react.unmount();
@@ -924,6 +926,14 @@ section("8. 失败不谎报、不崩、能自愈");
   }
   ok(!threw, "[8] select 同步抛错不会冒泡到事件处理/渲染");
   ok(b.react.find("error") !== null, "[8] 抛错也变成可见的错误提示");
+
+  const alias = await setup({ host: { effort: "max", select: async () => ({ ok: false, error: "denied" }) } });
+  track(alias.react).fire("onKeyDown", { key: "End" });
+  await settle();
+  alias.react.find("reset").fire("onClick", {});
+  await settle();
+  await runFrames(alias);
+  eq(alias.react.find("track").getAttribute("aria-valuetext"), "Ultra (max)", "[8] 重置被拒仍保留已确认的 Ultra");
 
   // 8c 目录先不可用 → 不动官方 UI；目录恢复后靠退避重试自愈并把滑条挂上。
   // 注意"先不动"这一步必须用**永久失败**来断言：用"前 N 次失败"会依赖 settle 的轮次耗时，
