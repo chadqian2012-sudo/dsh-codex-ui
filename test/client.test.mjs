@@ -123,14 +123,7 @@ function installFakeTimers() {
 }
 
 /**
- * 推进引擎到收敛。
- *
- * ⚠️ 两点关键：
- *  1. 必须**每帧之间让渲染落定**：引擎通过 setDraft 触发 React 重渲染，而测试台
- *     的渲染是 queueMicrotask 批处理的 —— 一次泵多帧而不落定微任务，读到的还是旧 DOM。
- *  2. 落定必须用**微任务**而不是 setTimeout：引擎时间走的是假时钟（flushFrames 推进），
- *     但真实墙上时间若被 setTimeout 拖长，`COMMIT_THROTTLE_MS`(120ms) 的定时器会
- *     在拖动中途触发、把"已生效档位"改掉，让"拖动中席按钮不乱跳"这类断言变得不确定。
+ * 落定 React 的微任务后再推进下一帧，保持假时钟与手势同步。
  */
 async function runFrames(ctx, frames = 90, dtMs = 16) {
   for (let i = 0; i < frames; i += 1) {
@@ -222,8 +215,10 @@ section("2. 滑条和原生按钮并列，不覆盖宿主的行内样式");
   eq(track_.getAttribute("aria-valuenow"), "3", "[2] aria-valuenow = 当前档位下标（native high 的 canonical 是 High）");
   eq(track_.getAttribute("aria-valuetext"), "High (high)", "[2] aria-valuetext 显示 UI 名与真实 native ID");
   eq(react.findAll("tick").length, 7, "[2] 刻度数 = 七档 UI");
-  eq(react.find("fill").style.width, internals.knobOffsetOf(1 / 2), "[2] 填充宽度 = 到旋钮圆心（两端各内缩一个半径）");
-  eq(react.find("knob").style.left, internals.knobOffsetOf(1 / 2), "[2] 旋钮圆心与填充终点重合");
+  eq(react.find("fill").parentNode, react.find("visuals"), "[2] 用共享裁切层截取填充色");
+  const mid = internals.knobOffsetOf(1 / 2);
+  eq(react.find("motion").style.transform, "translateX(" + mid + ")", "[2] 旋钮位置走平移");
+  ok(react.find("visuals").style.clipPath.includes("100% - " + mid), "[2] 填充裁切与旋钮共用圆心");
   eq(react.findAll("tick")[0].style.left, internals.knobOffsetOf(0), "[2] 刻度也走同一套内缩几何（首刻度不顶出左端）");
   eq(react.findAll("tick")[6].style.left, internals.knobOffsetOf(1), "[2] 末刻度不顶出右端");
   ok(react.find("anchor").getAttribute("hidden") !== null, "[2] 锚点自身不可见（输入框工具行不出现任何东西）");
@@ -339,37 +334,29 @@ section("2b. boost 可键鼠切换、只改视觉并保留原生能量级别");
   eq(low.react.find("root").getAttribute("data-boost"), "1", "[2b] root 暴露 boost 开启状态");
   eq(low.react.find("root").getAttribute("data-energy"), "0", "[2b] low boost 不打开紫色高阶能量");
   eq(low.react.find("fill").getAttribute("data-fill"), "blue", "[2b] low boost 保持纯蓝填充");
-  eq(low.react.findAll("dust").length, 7, "[2b] low boost 增加少量灰色蓝底星尘");
+  eq(low.react.find("stars").getAttribute("data-field"), "dust", "[2b] low boost 增加少量灰色蓝底星尘");
   eq(low.host.selects.length, 0, "[2b] toggle boost 不调用模型目录 select");
   low.react.find("boost").fire("onClick", { stopPropagation() {} });
   await settle();
-  eq(low.react.findAll("dust").length, 0, "[2b] 关闭 boost 立即移除灰色星尘");
+  eq(low.react.find("stars").getAttribute("data-field"), null, "[2b] 关闭 boost 立即移除灰色星尘");
 
   const high = await setup({ host: { effort: "max" } });
-  const highLevels = high.internals.levelsOf(high.host.store.getSnapshot());
-  const maxLevel = highLevels[5];
-  const ultraLevel = highLevels[6];
-  near(high.internals.speedFor(1), 2, "[2b] 最高档基础速度公式保持纯数学口径");
-  near(high.internals.starSpeedFor(maxLevel, 5 / 6, true), 1.6, "[2b] Max boost 提高灰尘速率以保持实际时长");
-  near(high.internals.starSpeedFor(ultraLevel, 1, false), 2, "[2b] Ultra 基础速度保持 2×");
-  near(high.internals.starSpeedFor(ultraLevel, 1, true), 7, "[2b] Ultra 闪电开启后主流速度为原速的 3.5 倍");
   high.react.find("boost").fire("onClick", { stopPropagation() {} });
   await settle();
-  eq(high.react.find("root").style["--ces-boost"], "3.5", "[2b] boost 标出主流速倍率");
+  eq(high.internals.STARFIELD_BOOST, 3.5, "[2b] 闪电的主流速倍率");
   eq(high.react.find("root").getAttribute("data-energy"), "0", "[2b] Max 不显示紫色能量");
-  ok(high.react.findAll("star").length === 0 && high.react.findAll("dust").length > 0, "[2b] Max boost 使用灰色星尘");
+  ok(high.react.find("stars").getAttribute("data-field") === "dust", "[2b] Max boost 使用灰色星尘");
   eq(high.host.selects.length, 0, "[2b] 高阶 boost 也不写模型 API");
 
   const off = await setup({ host: { effort: "off" } });
   off.react.find("boost").fire("onClick", { stopPropagation() {} });
   await settle();
-  eq(off.react.findAll("dust").length, 0, "[2b] Off boost 仍保持灰色静态且无星尘");
+  eq(off.react.find("stars").getAttribute("data-field"), null, "[2b] Off boost 仍保持灰色静态且无星尘");
   ok(high.internals.CSS.includes("width:28px!important") && high.internals.CSS.includes("border-radius:50%!important"), "[2b] knob CSS 用重要规则锁定正方尺寸与圆形半径");
-  eq(high.react.find("knob").style.width, "28px", "[2b] knob inline 宽度锁定 28px");
-  eq(high.react.find("knob").style.borderRadius, "50%", "[2b] knob inline radius 锁定圆形");
+  eq(high.react.find("knob").parentNode, high.react.find("motion"), "[2b] 位移与按压缩放分开");
 }
 
-section("2c. 顶头适配：旋钮与滑条同高，且两端都不越界");
+section("2c. 旋钮比轨道高，两端都不越界");
 {
   const { react, internals, host } = await setup();
   eq(internals.KNOB_SIZE, 28, "[2b] 旋钮直径 = 28px");
@@ -391,7 +378,7 @@ section("2c. 顶头适配：旋钮与滑条同高，且两端都不越界");
     track(d.react, 0, 300).fire("onPointerDown", { clientX: 0, pointerId: 1 }); // 远在左端之外
     await pressAndSettle(d, 0);
     releaseAndSettle(d);
-    eq(d.react.find("knob").style.left, internals.knobOffsetOf(0), "[2b] 拖到最左 → 旋钮贴左端圆角内（圆心不越界）");
+    eq(d.react.find("motion").style.transform, "translateX(" + internals.knobOffsetOf(0) + ")", "[2b] 拖到最左 → 旋钮贴左端圆角内（圆心不越界）");
     eq(d.host.selects[d.host.selects.length - 1].reasoningEffort, "off", "[2b] 最左端映射到第一档");
   }
 
@@ -400,7 +387,7 @@ section("2c. 顶头适配：旋钮与滑条同高，且两端都不越界");
     const d = await setup();
     await pressAndSettle(d, 300);
     releaseAndSettle(d);
-    eq(d.react.find("knob").style.left, internals.knobOffsetOf(1), "[2b] 拖到最右 → 旋钮贴右端圆角内（不会被菜单裁掉）");
+    eq(d.react.find("motion").style.transform, "translateX(" + internals.knobOffsetOf(1) + ")", "[2b] 拖到最右 → 旋钮贴右端圆角内（不会被菜单裁掉）");
     eq(d.host.selects[d.host.selects.length - 1].reasoningEffort, "max", "[2b] 最右端映射到最高档");
   }
 }
@@ -976,56 +963,18 @@ section("10. 基础运动与星场数学（Mapped 非 Ultra 档位由 Ultra 专�
   track(react).fire("onKeyDown", { key: "End" });
   await runFrames(ctx10);
   await settle();
-  const T = internals.ENERGY_START; // 1/3：第二档
-  const H = 2 / 3;
-  // 当前映射档位在 Ultra；紫色效果限定于这个 displayKey。
-  eq(react.find("root").getAttribute("data-energy"), "1", "[10] Ultra 档：能量层已开启");
-  near(Number(react.find("root").style["--ces-energy"]), 1, "[10] Ultra 档能量强度 = 1", 1e-6);
-  eq(react.findAll("particle").length, internals.PARTICLES.length, "[10] Ultra 档：全部粒子出现");
-  ok(internals.CSS.includes(".ces-fill{background:var(--ces-accent)}"), "[10] Ultra 保留蓝色底层");
-  ok(internals.CSS.includes("--ces-accent:#4084f2"), "[10] 轨道填充为录屏蓝色");
-  eq(react.find("energy").style.width, react.find("fill").style.width, "[10] 能量条宽度 = 填充宽度（未达到的部分不显示能量条）");
-  // ── 动画统一：**所有出现粒子的档位**都用同一套星空（横穿 + 不消失 + 亮度即大小）
-  eq(react.findAll("star").length, internals.PARTICLES.length, "[10] Ultra 使用完整星空轨道");
-  eq(react.findAll("particle").length, internals.PARTICLES.length, "[10] Ultra 全部星星出现");
-  ok(internals.CSS.indexOf(".ces-particle") < 0 && internals.CSS.indexOf("@keyframes ces-drift") < 0, "[10] 旧的短掠过那套 CSS 已经彻底移除（只剩星空）");
-  ok(internals.CSS.indexOf("@keyframes ces-star-sweep") < 0 && internals.CSS.indexOf("--ces-dy") < 0, "[10] 星尘由相位驱动，不再用 CSS keyframe，绕行点的相位独立");
-  ok(internals.CSS.indexOf("--ces-streak") < 0 && SOURCE.indexOf("streakWidthFor") < 0, "[10] 星痕那套（横向拉伸）已经回退");
-  const starDotCss = internals.CSS.slice(internals.CSS.indexOf(".ces-star__dot{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-star__dot{")));
-  ok(starDotCss.indexOf("width:2.4px;height:2.4px") > 0, "[10] 星星是 2.4px 圆点（等宽高）");
-  ok(starDotCss.indexOf("border-radius:50%") > 0, "[10] 星星是圆的");
-  ok(starDotCss.indexOf("opacity:var(--ces-b,1)") > 0 && starDotCss.indexOf("transform:scale(var(--ces-b,1))") > 0, "[10] 亮度即大小（同一个 --ces-b）");
-  eq(internals.STARFIELD_BOOST, 3.5, "[10] 闪电让主流与椭圆组快 3.5 倍");
-  ok(internals.PARTICLES.length <= 32, `[10] 粒子总数 ${internals.PARTICLES.length} ≤ 32（性能预算）`);
-  ok(internals.PARTICLES.every((p) => p.dy === undefined && p.dx === undefined), "[10] 粒子模型里没有上下/短掠过位移字段了");
-
-  // ── 星星不能被星云的渐入压暗（high 档星云 0.5 → 星星仍要看得见）
-  near(Number(react.find("energy").style.opacity ?? internals.energyFor(1)), 1, "[10] Ultra 星云层透明度 = 1", 1e-6);
-  eq(react.find("stars").style.width, react.find("fill").style.width, "[10] 星星层与填充层同宽（右边未达到的部分没有星星）");
-  const starLayerOpacity = Number(react.find("stars").style.opacity);
-  ok(starLayerOpacity >= 0.75, `[10] Ultra 星星层不透明度 = ${starLayerOpacity}`);
-  ok(starLayerOpacity >= internals.energyFor(1), "[10] Ultra 星星层保持完整可见");
-  near(internals.starLayerOpacityFor(1), 1, "[10] MAX 档星星层 = 1（和之前一致，不动已经满意的观感）", 1e-6);
-  near(internals.starLayerOpacityFor(1 / 3), 0.6, "[10] 能量起点处星星层 = 0.6", 1e-6);
-
-  near(internals.starDurationFor(internals.speedFor(1)), 1 / .15, "[10] Ultra 每秒流过 15% 的填充区");
-  near(internals.starDurationFor(7), 1 / .525, "[10] 快速模式每秒流过 52.5% 的填充区");
-  ok(react.findAll("star")[0].style.animationDuration === undefined, "[10] 不再给星星内联 CSS 动画时长");
-
-  // 第二档（low，pct=1/3）：纯蓝、没有粒子、没有星云
-  await pressAndSettle(ctx10, internals.KNOB_RADIUS + T * (300 - 2 * internals.KNOB_RADIUS));
+  eq(react.find("stars").getAttribute("data-field"), "ultra", "[10] Ultra 启动星尘");
+  eq(react.find("root").style["--ces-energy"], "1", "[10] Ultra 渐变完全可见");
+  eq(react.find("energy").parentNode, react.find("visuals"), "[10] 流光只在填充区显示");
+  eq(react.find("stars").parentNode, react.find("visuals"), "[10] 星尘沿用相同裁切边界");
+  ok(internals.CSS.includes("--ces-accent:#4084f2") && internals.CSS.includes("#260852"), "[10] 录屏蓝色与深紫色");
+  ok(react.find("sweep") !== null && internals.CSS.includes("animation:ces-nebula"), "[10] 保留扫光");
+  eq(menu.effortRow.style.boxShadow, undefined, "[10] 原生行不描边");
+  await pressAndSettle(ctx10, 14 + 272 / 3);
   await releaseAndSettle(ctx10);
-  eq(react.find("root").getAttribute("data-energy"), "0", "[10] 第二档：能量层关闭");
-  eq(react.find("root").style["--ces-energy"], "0", "[10] 能量强度 0");
-  eq(react.findAll("particle").length, 0, "[10] 第二档没有粒子（干净蓝）");
-  eq(react.find("fill").getAttribute("data-fill"), "blue", "[10] 第二档填充保持纯蓝");
-  ok(internals.CSS.includes("linear-gradient(108deg,#3040c9,#7140d9"), "[10] Ultra 流光含蓝紫渐变");
-  ok(internals.CSS.includes("#260852"), "[10] Persistent 含深紫暗带");
-
-  // ── 能量强度 / 粒子密度：第二档以前 0，之后渐入到 1
-  eq(internals.energyFor(T), 0, "[10] 第二档：能量 0（纯蓝，没有紫色星云）");
-  near(internals.energyFor(H), 0.5, "[10] high 档：能量 0.5");
-  eq(internals.energyFor(1), 1, "[10] 最高档：能量 1");
+  eq(react.find("root").getAttribute("data-energy"), "0", "[10] 低档关闭流光");
+  eq(react.find("stars").getAttribute("data-field"), null, "[10] 低档无粒子");
+  eq(react.find("fill").getAttribute("data-fill"), "blue", "[10] 低档保持蓝色");
   const mappedLevels10 = internals.levelsOf(host.store.getSnapshot());
   const maxMapped10 = mappedLevels10[5];
   const ultraMapped10 = mappedLevels10[6];
@@ -1035,112 +984,59 @@ section("10. 基础运动与星场数学（Mapped 非 Ultra 档位由 Ultra 专�
   eq(internals.displayEnergyFor(ultraMapped10, 1), 1, "[10] Ultra 终点达到完整紫色能量");
   const easedEnergy = [5 / 6, 7 / 8, 11 / 12, 23 / 24, 1].map((pct) => internals.displayEnergyFor(ultraMapped10, pct));
   ok(easedEnergy.every((value, i) => i === 0 || value > easedEnergy[i - 1]), "[10] Ultra 最后一档内的能量连续递增");
-  eq(internals.energyFor(0.1), 0, "[10] 第一段里完全没有能量层");
-  ok(internals.energyFor(0.9) > internals.energyFor(0.75) && internals.energyFor(0.75) > internals.energyFor(0.6), "[10] 能量单调递增");
-  eq(internals.particleCountFor(T), 0, "[10] 第二档：0 颗粒子");
-  eq(internals.particleCountFor(H), 11, "[10] high 档：一半粒子出现（22 × 0.5）");
-  eq(internals.particleCountFor(1), internals.PARTICLES.length, "[10] 最高档：粒子全出");
-  let monotonic = true;
-  for (let p = 0; p < 20; p += 1) {
-    if (internals.particleCountFor((p + 1) / 20) < internals.particleCountFor(p / 20)) monotonic = false;
-  }
-  ok(monotonic, "[10] 粒子数随位置单调不减（越来越密）");
-
-  // ── 速率：high 档 = 1×（用户实测"现在这个速度刚刚好"），最高档 = 2×
-  near(internals.speedFor(H), 1, "[10] high 档速率 = 1×（保持现在的速度）");
-  near(internals.speedFor(1), 2, "[10] 最高档速率 = 2×");
-  near(internals.speedFor(0), 0.35, "[10] 左端有 0.35× 下限（不会变成静止）");
-  ok(internals.speedFor(0.9) > internals.speedFor(0.7), "[10] 速率随位置递增");
-
-  // ── 渲染出来的东西要跟这些函数一致
-  await pressAndSettle(ctx10, 300); // 最右
-  eq(react.find("root").getAttribute("data-energy"), "1", "[10] 最高档：能量层开启");
-  eq(react.find("root").style["--ces-energy"], "1", "[10] 最高档能量强度 = 1");
-  eq(react.findAll("particle").length, internals.PARTICLES.length, "[10] 最高档粒子全出（渲染一致）");
-  eq(react.find("energy").style.width, react.find("fill").style.width, "[10] 最高档能量条仍然只覆盖已填充段");
-  ok(react.find("sweep") !== null, "[10] 有扫光层");
-  ok(internals.CSS.indexOf("animation:ces-nebula") > 0, "[10] 渐变使用缓动的星云");
-  eq(menu.effortRow.style.boxShadow, undefined, "[10] 官方那一行不再描紫色边框");
-
-  // ── 星空逻辑（不消失 / 亮度随机 / 越亮越大 / 速率随位置变化）
-  eq(react.findAll("star").length, internals.PARTICLES.length, "[10] MAX：外层星空轨道 = 粒子数");
-  ok(internals.starCountFor(1) === internals.PARTICLES.length, "[10] MAX：粒子全出");
-  const wrapperMax = react.findAll("star")[0];
-  ok(typeof wrapperMax.style.transform === "string", "[10] MAX：星星初始位置以 transform 渲染");
-  ok(wrapperMax.style.animationDuration === undefined && wrapperMax.style.animationDelay === undefined, "[10] MAX：不依赖 CSS animation duration/delay");
-  // Check phase continuity at a speed change and the two independent clocks.
-  const clock = Object.assign(internals.createStarfieldClock(), { speed: 2, slowdown: 1 });
-  for (let i = 0; i < 60; i++) clock.advance(1 / 60);
-  near(clock.travel, .15, "[10] 一秒横移 15%");
-  near(clock.spin, 2 * Math.PI / 3, "[10] 小圈每三秒一周");
-  clock.boost = true;
-  const beforeBoost = clock.travel;
-  clock.advance(0);
-  eq(clock.travel, beforeBoost, "[10] 闪电开启不跳相位");
-  for (let i = 0; i < 60; i++) clock.advance(1 / 60);
-  const { travel, spin, time } = clock;
-  clock.advance(.05);
-  near((clock.travel - travel) / .05, .525, "[10] 主流快 3.5 倍", 1e-5);
-  near((clock.spin - spin) / .05, 1.8 * 2 * Math.PI / 3, "[10] 小圈快 1.8 倍", 1e-5);
-  near((clock.time - time) / .05, 3.5, "[10] Persistent 绕转快 3.5 倍", 1e-5);
-  clock.slowdown = 2.6;
-  clock.advance(1);
-  near(clock.time - time, 3.5 * (.05 + .1 / 2.6), "[10] 简洁模式放缓且后台返回不会跨越整秒", 1e-5);
-  const rafStar = react.findAll("star")[0];
-  const transformBeforeRaf = rafStar.style.transform;
-  ctx10.flushFrames(2, 16);
-  ok(rafStar.style.transform !== transformBeforeRaf, "[10] 原生 rAF 帧直接更新星星 transform");
-  // Sample the same particle in screen coordinates over time.
-  const at = (i, time, orbit = 0) => internals.placeStar({}, i, { travel: time * .15, time, spin: time * 2 * Math.PI / 3, orbit });
-  const coords = style => style.transform.match(/(-?[\d.]+)%.*?,(-?[\d.]+)px,0/).slice(1).map(Number);
-  const points = internals.PARTICLES.map((_, i) => coords(at(i, 0)));
-  eq(points.length, 22, "[10] Ultra 有 17 个直线光点和 5 个小圈光点");
-  ok(points.slice(0,17).every(([x,y], i) => {
-    const [x1,y1] = coords(at(i,.1));
-    return Math.abs((x - x1 + 100) % 100 - 1.5) < .002 && y1 === y && Math.abs(y) < 7;
-  }), "[10] 直线星点向左匀速流动，轨道边缘有留白");
-  ok(points.slice(17).every((_, i) => at(17+i,0).transform === at(17+i,3).transform), "[10] 五个小圈回到原位");
-  const oval = Array.from({length:30}, (_,i) => coords(at(i,0,1)));
-  ok(oval.every(([x,y]) => x > -100 && x < 0 && Math.abs(y) < 12), "[10] 椭圆位于整条滑轨内");
-  ok(oval.every(([x,y],i) => {
-    const [x1,y1] = coords(at(i,.1,1));
-    return (x + 53.7) * y1 - (x1 + 53.7) * y > 0;
-  }), "[10] Persistent 的光点沿屏幕顺时针转动");
-  ok(internals.CSS.indexOf("will-change:transform,opacity") > 0, "[10] 星星 transform/opacity 由直接渲染更新");
-  const starCss = internals.CSS.slice(internals.CSS.indexOf(".ces-star{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-star{")));
-  ok(starCss.indexOf("left:0;right:0") > 0, "[10] 星空轨道 = 整条轨道宽（横穿）");
-
-  const brightness = react.findAll("particle").map((node) => Number(node.getAttribute("data-brightness")));
-  eq(brightness.length, internals.PARTICLES.length, "[10] 每颗星星都有亮度");
-  ok(brightness.every((b) => b >= 0.5 && b <= 1), "[10] 亮度都在 0.5~1 之间（1 = 现在的大小与亮度）");
-  ok(new Set(brightness).size > 3, "[10] 亮度是随机的（不是一个值）");
-  ok(Math.min(...brightness) < 0.7 && Math.max(...brightness) > 0.9, `[10] 亮度铺开到两端（${Math.min(...brightness).toFixed(2)}~${Math.max(...brightness).toFixed(2)}）`);
-  ok(internals.starBrightnessFor(0) === internals.starBrightnessFor(0), "[10] 亮度是确定性的（同一 index 结果一致）");
-  const another = await setup();
-  await pressAndSettle(another, 300);
-  eq(
-    JSON.stringify(another.react.findAll("particle").map((n) => Number(n.getAttribute("data-brightness")))),
-    JSON.stringify(brightness),
-    "[10] 换一次渲染亮度序列完全一致（没有 Math.random）",
-  );
-  const positions = react.findAll("star").map((n) => Number(/translate3d\((?:calc\()?(-?[\d.]+)%/.exec(n.style.transform)?.[1] ?? NaN));
-  ok(positions.every(Number.isFinite), "[10] 初始星位使用有效 transform");
-  ok(new Set(positions.map((p) => p.toFixed(1))).size > 8, "[10] 初始相位铺开（均匀穿流）");
-
-  // ── 拖回 High：映射档位保持蓝色静态
-  track(react).fire("onPointerMove", { clientX: internals.KNOB_RADIUS + H * (300 - 2 * internals.KNOB_RADIUS), buttons: 1 });
-  await runFrames(ctx10);
-  await settle();
-  eq(react.find("root").getAttribute("data-energy"), "0", "[10] 拖到 High：紫色能量关闭");
-  eq(react.findAll("particle").length, 0, "[10] 拖到 High：无紫色粒子");
-  eq(react.findAll("star").length, 0, "[10] 拖到 High：无星场");
-  track(react).fire("onPointerUp", {});
-  await settle();
-
-  eq(JSON.stringify(internals.PARTICLES), JSON.stringify(another.internals.PARTICLES), "[10] 粒子参数每次一致");
-  ok(CODE.indexOf("Math.random") < 0, "[10] 代码里没有 Math.random");
-  ok(SOURCE.indexOf("requestAnimationFrame(tick)") > 0, "[10] 星尘使用局部 rAF 驱动");
-  ok(host.selects.length >= 1, "[10] 这一段的所有拖动都真的写回了宿主");
+  // Exercise the real renderer against a recording 2D context, including
+  // the offscreen worker's exact drawing and timing path.
+  let frame, points = [], draws = 0;
+  const ctx = {
+    setTransform() {}, clearRect() { points = []; draws++; }, beginPath() {}, fill() {},
+    arc(x,y,r) { points.push({x,y,r,a:this.globalAlpha}); },
+  };
+  const update = internals.createStarfield({getContext:()=>ctx}, fn=>{frame=fn;return 1;}, ()=>{frame=null;});
+  const normal = {mode:"ultra", count:6, fast:false, scale:1.5, width:216, boost:3.5, slowdown:1};
+  const run = (from,n,hz=60) => { for(let i=1;i<=n;i++) frame(from + i*1000/hz); };
+  update(normal);
+  frame(0);
+  const origin = points;
+  ok(origin.length >= 20 && origin.length <= 23, "[10] 直线星流与绕行光点同时可见");
+  ok(origin.every(p=>p.r>0 && p.r<1.4 && p.y>0 && p.y<24 && p.a>0 && p.a<=1), "[10] 星点的半径、亮度和轨道边界");
+  run(0,120,120);
+  ok(draws >= 60 && draws <= 63, "[10] 120 Hz 屏幕星场按 60 Hz 绘制");
+  near(origin[0].x-points[0].x, .15*182, "[10] 一秒左移 15%", .35);
+  near(points[0].y,origin[0].y,"[10] 直线星点不漂高");
+  const atBoost = points[0].x;
+  update({...normal,fast:true});
+  near(points[0].x,atBoost,"[10] 切换闪电时不重置相位");
+  frame(1000);
+  run(1000,60);
+  const fastX=points[0].x;
+  frame(2050);
+  near((fastX-points[0].x)/.05,.525*182,"[10] 主流加速 3.5 倍",.1);
+  update({...normal,mode:"persistent"});
+  frame(2050);
+  run(2050,90);
+  const orbit=points;
+  ok(orbit.length>=30 && orbit.length<=35, "[10] 持续模式星点聚合成椭圆");
+  frame(3600);
+  ok(orbit.every(({x,y},i)=>(x-99.36)*(points[i].y-12) > (y-12)*(points[i].x-99.36)), "[10] 星点顺时针绕行");
+  update({...normal,mode:"dust",fraction:1/6});
+  frame(3600);
+  run(3600,20);
+  eq(points.length,7,"[10] 普通档闪电仅绘制七颗灰色光点");
+  ok(points.every(p=>p.x<=42),"[10] 最短蓝色填充内也有连续的灰星");
+  update({...normal,mode:"persistent",still:true});
+  update(null);
+  update(normal);
+  ok(points.length<=23,"[10] 停用后打开 Ultra 不残留持续模式的椭圆");
+  update(null);
+  update({...normal,mode:"persistent"});
+  ok(points.length>=30,"[10] 重开持续模式直接恢复椭圆");
+  update({...normal,still:true});
+  eq(frame,null,"[10] 减少动态时画完静止帧就停止");
+  update(normal);
+  update(null);
+  eq(frame,null,"[10] 关闭面板取消动画");
+  ok(CODE.indexOf("Math.random") < 0, "[10] 初始星位可复现");
+  ok(host.selects.length >= 1, "[10] 真实交互仍走原生写回");
 
   // A real in-between drag must show eased energy, then return to blue at Max.
   const transition = await setup({ host: { effort: "max" } });
@@ -1164,11 +1060,6 @@ section("10b. 系统减少动态效果时保留静态星点");
   track(normal.react).fire("onKeyDown", { key: "End" });
   await runFrames(normal);
   await settle();
-  const star = normal.react.findAll("star")[0];
-  // 时长/相位**必须内联**：实测写成 CSS 变量时真宿主里负相位不生效（一打开星星全挤在起点）
-  ok(typeof star.style.transform === "string", "[10b] 星位以 transform 初始内联");
-  ok(star.style.animationDuration === undefined && star.style.animationDelay === undefined, "[10b] 星尘不使用 CSS 动画计时");
-  ok(normal.internals.CSS.indexOf("animation-duration:var(") < 0 && normal.internals.CSS.indexOf("animation-delay:var(") < 0, "[10b] 样式表里不再用变量传动画计时（那正是相位失效的原因）");
   eq(normal.react.find("root").getAttribute("data-motion"), "full", "[10b] 正常模式标记 full");
   ok(normal.react.find("track").getAttribute("aria-keyshortcuts").includes("Shift+F10"), "[10b] 声明设置快捷键");
   const reduced = await setup({ reducedMotion: true, host: { effort: "max" } });
@@ -1177,17 +1068,12 @@ section("10b. 系统减少动态效果时保留静态星点");
   await settle();
   eq(reduced.react.find("root").getAttribute("data-motion"), "full", "[10b] 默认「完整动画」→ 即便系统要求减少动态也标记 full");
   eq(reduced.react.find("track").getAttribute("title"), null, "[10b] 悬停不显示原生系统气泡");
-  eq(reduced.react.findAll("star").length, 22, "[10b] Ultra 星空照常存在");
-  const reducedStar = reduced.react.findAll("star")[0];
-  const still = reducedStar.style.transform;
-  reduced.flushFrames(4, 16);
-  eq(reducedStar.style.transform, still, "[10b] 减少动态时星尘没有持续漂移");
-  eq(still, reduced.internals.placeStar({}, 0, reduced.internals.createStarfieldClock()).transform, "[10b] 减少动态时保留初始星位");
+  eq(reduced.react.find("stars").getAttribute("data-field"),"ultra","[10b] Ultra 保留静态星场");
   ok(reduced.internals.REDUCED_MOTION_SLOWDOWN > 1, "[10b] 「快速动画」档所用的放缓系数仍在（>1）");
 
   const css = reduced.internals.CSS;
-  ok(css.indexOf(".ces-energy__sweep,.ces-energy::after{animation:none}") > 0, "[10b] reduced-motion 收起扫光（最闪的那部分）");
-  ok(!/\.ces-star\{animation:none\}/.test(css), "[10b] 星尘位置由 JS 相位时钟驱动");
+  ok(css.indexOf(".ces-energy__sweep{animation:none}") > 0, "[10b] reduced-motion 收起扫光（最闪的那部分）");
+  ok(css.includes(".ces-stars canvas"), "[10b] 单画布覆盖填充区");
 }
 
 section("11. 结构上不存在消息注入（防同类插件的致命 bug）");
@@ -1376,7 +1262,7 @@ section("16b. 只有 off 档的模型不会启用高能量特效");
   const ctx = await setup({ host: { model: offOnly }, menu: { effortLabel: "Off" } });
   eq(ctx.internals.effectsEnabled(offOnly.reasoning.efforts[0], 0, 1), false, "[16b] off-only 模型按档位身份关闭效果");
   eq(ctx.react.find("root").getAttribute("data-energy"), "0", "[16b] off-only 模型 energy 保持关闭");
-  eq(ctx.react.findAll("star").length, 0, "[16b] off-only 模型不渲染星尘");
+  eq(ctx.react.find("stars").getAttribute("data-field"), null, "[16b] off-only 模型不渲染星尘");
   eq(ctx.host.selects.length, 0, "[16b] 仅显示模型默认档位，不产生宿主提交");
 }
 
@@ -1563,10 +1449,10 @@ section("18. 连续运动引擎：接线层（按下/拖动/松手/键盘只改�
   // ① 按下不瞬移：按下后**不泵帧**，位置应停在原处（引擎还没走）
   {
     const ctx = await setup();
-    const before = ctx.react.find("knob").style.left;
+    const before = ctx.react.find("motion").style.transform;
     track(ctx.react).fire("onPointerDown", { clientX: 300, pointerId: 1 });
     for (let m = 0; m < 6; m += 1) await Promise.resolve();
-    const after = ctx.react.find("knob").style.left;
+    const after = ctx.react.find("motion").style.transform;
     eq(after, before, "[18] 按下瞬间**不瞬移**（位置停在原处，等引擎追过去）");
   }
 
@@ -1580,14 +1466,14 @@ section("18. 连续运动引擎：接线层（按下/拖动/松手/键盘只改�
       return m === null ? null : Number(m[1]);
     };
     track(ctx.react).fire("onPointerDown", { clientX: 300, pointerId: 1 });
-    let prev = pctOf(ctx.react.find("knob").style.left);
+    let prev = pctOf(ctx.react.find("motion").style.transform);
     ok(prev !== null, "[18] 位置是 calc() 形式（能解析出 pct）");
     let maxJump = 0;
     const seen = [];
     for (let f = 0; f < 30; f += 1) {
       ctx.flushFrames(1, 16);
       for (let m = 0; m < 6; m += 1) await Promise.resolve();
-      const now = pctOf(ctx.react.find("knob").style.left);
+      const now = pctOf(ctx.react.find("motion").style.transform);
       maxJump = Math.max(maxJump, Math.abs(now - prev));
       prev = now;
       seen.push(now);
@@ -1614,7 +1500,7 @@ section("18. 连续运动引擎：接线层（按下/拖动/松手/键盘只改�
     const ctx = await setup();
     await pressAndSettle(ctx, 0);
     await releaseAndSettle(ctx);
-    eq(ctx.react.find("knob").style.left, ctx.internals.knobOffsetOf(0), "[18] 吸附完成后精确落在档位点");
+    eq(ctx.react.find("motion").style.transform, "translateX(" + ctx.internals.knobOffsetOf(0) + ")", "[18] 吸附完成后精确落在档位点");
     eq(ctx.react.find("track").getAttribute("aria-valuenow"), "0", "[18] 吸附完成后读数 = 落点档位");
   }
 
@@ -1625,22 +1511,22 @@ section("18. 连续运动引擎：接线层（按下/拖动/松手/键盘只改�
     await pressOnly(ctx, 150); // 指针落在中间（不是档位点）
     await runFrames(ctx);
     const pct = (150 - I.KNOB_RADIUS) / (300 - 2 * I.KNOB_RADIUS);
-    eq(ctx.react.find("knob").style.left, I.knobOffsetOf(I.clamp01(pct)), "[18] 拖动中追上指针后停在指针处（不跳回档位）");
+    eq(ctx.react.find("motion").style.transform, "translateX(" + I.knobOffsetOf(I.clamp01(pct)) + ")", "[18] 拖动中追上指针后停在指针处（不跳回档位）");
   }
 
   // ⑥ 键盘：只改目标，位置连续过去（不瞬移）
   {
     const ctx = await setup();
-    const before = ctx.react.find("knob").style.left;
+    const before = ctx.react.find("motion").style.transform;
     const trackNode = ctx.react.find("track");
     trackNode.fire("onKeyDown", { key: "Home", preventDefault() {} });
     for (let m = 0; m < 6; m += 1) await Promise.resolve();
-    eq(ctx.react.find("knob").style.left, before, "[18] 键盘改档也不瞬移（位置交给引擎）");
+    eq(ctx.react.find("motion").style.transform, before, "[18] 键盘改档也不瞬移（位置交给引擎）");
     await runFrames(ctx);
-    eq(ctx.react.find("knob").style.left, ctx.internals.knobOffsetOf(0), "[18] 键盘目标最终精确到位");
+    eq(ctx.react.find("motion").style.transform, "translateX(" + ctx.internals.knobOffsetOf(0) + ")", "[18] 键盘目标最终精确到位");
   }
 
-  // ⑦ 卸载后帧循环必须停（否则 setDraft 到已卸载组件）
+  // ⑦ 卸载后帧循环必须停
   {
     const ctx = await setup();
     track(ctx.react).fire("onPointerDown", { clientX: 300, pointerId: 1 });
@@ -1657,7 +1543,7 @@ section("18. 连续运动引擎：接线层（按下/拖动/松手/键盘只改�
 section("19. 两种动画模式：简洁 / 完整，且都不受系统「减少动态效果」影响");
 {
   const pctOf = (c) => {
-    const m = /\+ ([\d.]+) \*/.exec(c.react.find("knob").style.left || "");
+    const m = /\+ ([\d.]+) \*/.exec(c.react.find("motion").style.transform || "");
     return m ? parseFloat(m[1]) : 0;
   };
   const run = async (c, frames, dt = 16) => {
@@ -1769,7 +1655,7 @@ section("20. 指针速度不得冻结（滑块跑到鼠标一侧的回归）");
     const c = await setup();
     const W = 300;
     const pctOf = (css) => { const m = /\+ ([\d.]+) \*/.exec(String(css)); return m === null ? null : Number(m[1]); };
-    const readPct = () => pctOf(c.react.find("knob").style.left);
+    const readPct = () => pctOf(c.react.find("motion").style.transform);
     const at = (pct) => I.KNOB_RADIUS + pct * (W - 2 * I.KNOB_RADIUS);
 
     // 按下并追到位
@@ -1821,10 +1707,10 @@ section("20. 指针速度不得冻结（滑块跑到鼠标一侧的回归）");
       const currentAfterRelease = readPct();
       stableFrames = Math.abs(currentAfterRelease - previousAfterRelease) < 1e-8 ? stableFrames + 1 : 0;
       previousAfterRelease = currentAfterRelease;
-      if (stableFrames >= 5) break; // starfield keeps its own rAF alive after slider motion settles
+      if (stableFrames >= 5) break;
     }
     ok(stableFrames >= 5 && framesAfterRelease < 300,
-      `[20] 松手后滑块运动在星场持续 rAF 的背景下收敛（${framesAfterRelease} 帧）`);
+      `[20] 松手后滑块运动收敛（${framesAfterRelease} 帧）`);
     near(readPct(), 2 / 3, "[20] 松手后吸附到最近档位", 0.03);
   }
 
@@ -1837,7 +1723,7 @@ section("20. 指针速度不得冻结（滑块跑到鼠标一侧的回归）");
     const c = await setup();
     const W = 300;
     const pctOf = (css) => { const m = /\+ ([\d.]+) \*/.exec(String(css)); return m === null ? null : Number(m[1]); };
-    const readPct = () => pctOf(c.react.find("knob").style.left);
+    const readPct = () => pctOf(c.react.find("motion").style.transform);
     const at = (pct) => c.internals.KNOB_RADIUS + pct * (W - 2 * c.internals.KNOB_RADIUS);
 
     // 按下并追到位
@@ -1904,7 +1790,7 @@ section("21. 官方菜单改档后，引擎必须跟随（防瞬移）");
     return {
       bundle, host, menu, react,
       track: () => { const n = react.find("track"); if (n) n.rect = { left: 0, top: 0, right: W, bottom: 28, width: W, height: 28 }; return n; },
-      readPct: () => pctOf(react.find("knob").style.left),
+      readPct: () => pctOf(react.find("motion").style.transform),
       at: (pct) => bundle.plugin.__internals.KNOB_RADIUS + pct * (W - bundle.plugin.__internals.KNOB_SIZE),
       /** 模拟官方菜单改档：直接改共享 store（= ModelSelect 的 submit 效果） */
       officialSelectTo(id) {
@@ -2005,7 +1891,7 @@ section("21. 官方菜单改档后，引擎必须跟随（防瞬移）");
 section("22. 松手手感：两种模式都是动过去而不是瞬跳");
 {
   const pctOf = (c) => {
-    const m = /\+ ([\d.]+) \*/.exec(c.react.find("knob").style.left || "");
+    const m = /\+ ([\d.]+) \*/.exec(c.react.find("motion").style.transform || "");
     return m ? parseFloat(m[1]) : 0;
   };
   for (const mode of ["full", "quick"]) {
@@ -2141,7 +2027,7 @@ section("51. 快速动画（Codex 手感）：不跟手 + 一档一格 + 约 67m
   // ③ 行为：不跟手 + 一档一格
   {
     const pctOf = (c) => {
-      const mm = /\+ ([\d.]+) \*/.exec(c.react.find("knob").style.left || "");
+      const mm = /\+ ([\d.]+) \*/.exec(c.react.find("motion").style.transform || "");
       return mm ? parseFloat(mm[1]) : 0;
     };
     const pump = async (c, n) => { for (let i = 0; i < n; i += 1) { c.flushFrames(1, 16); for (let k = 0; k < 6; k += 1) await Promise.resolve(); } };

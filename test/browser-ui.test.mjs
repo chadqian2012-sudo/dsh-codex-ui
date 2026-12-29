@@ -228,12 +228,13 @@ test('seven display levels map to native IDs, retain aliases, scope sessions, an
     await page.addStyleTag({ content: '@supports(corner-shape:superellipse(1.5)){:root{--dsw-corner-shape:superellipse(1.5)}*,:before,:after{corner-shape:var(--dsw-corner-shape)}}' });
     const shape = await page.locator('[data-ces-part="knob"]').evaluate((el) => {
       const css = getComputedStyle(el), box = el.getBoundingClientRect();
-      const track = getComputedStyle(el.parentElement);
+      const track = getComputedStyle(el.closest('.ces-track'));
       return { width: box.width, height: box.height, radius: css.borderRadius, cornerShape: css.cornerShape, background: css.backgroundColor, trackCornerShape: track.cornerShape };
     });
     assert.deepEqual(shape, { width: 28, height: 28, radius: '50%', cornerShape: 'superellipse(1)', background: 'rgb(255, 255, 255)', trackCornerShape: 'superellipse(1)' });
 
     const root = page.locator('.ces-inline[data-ces-part="root"]');
+    const field = root.locator('.ces-stars');
     const boost = page.locator('[data-ces-part="boost"]');
     const lightning = await boost.evaluate((el) => {
       const css = getComputedStyle(el), icon = getComputedStyle(el.querySelector('svg'));
@@ -252,7 +253,7 @@ test('seven display levels map to native IDs, retain aliases, scope sessions, an
     assert.equal(await root.getAttribute('data-boost'), '1');
     await boost.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
     assert.equal(await boost.locator('svg').evaluate(el => getComputedStyle(el).fill), 'rgb(120, 71, 160)');
-    assert.equal(await root.evaluate((el) => getComputedStyle(el).getPropertyValue('--ces-boost').trim()), '3.5');
+    assert.equal(await root.getAttribute('data-boost'), '1');
     assert.equal(await page.evaluate(() => window.__fixture.selections.length), selectionsBeforeBoost, 'boost must not submit a native effort selection');
     assert.equal(await page.locator('[data-ces-menu="root"]').count(), 1, 'boost activation must not trigger the native row');
     await boost.click();
@@ -289,13 +290,14 @@ test('seven display levels map to native IDs, retain aliases, scope sessions, an
         assert.equal(await root.getAttribute('data-energy'), '1', 'Ultra alone enables purple energy');
         assert.equal(await page.locator('[data-ces-part="fill"]').getAttribute('data-fill'), 'energy');
         assert.equal(await page.locator('[data-ces-part="level"]').evaluate((el) => getComputedStyle(el).color), 'rgb(118, 56, 206)');
-        assert.equal(await page.locator('[data-ces-part="star"]').count(), 22, 'Ultra renders purple stars');
+        assert.equal(await field.getAttribute("data-field"),"ultra");
+        await field.locator('canvas').waitFor();
       } else {
         assert.equal(await root.getAttribute('data-energy'), '0', `${item.label} keeps purple energy off`);
         assert.equal(await page.locator('[data-ces-part="fill"]').getAttribute('data-fill'), item.label === 'Off' ? 'gray' : 'blue', `${item.label} fill remains gray/blue`);
         const expectedColor = item.label === 'Off' ? 'rgb(105, 105, 105)' : 'rgb(24, 91, 184)';
         assert.equal(await page.locator('[data-ces-part="level"]').evaluate((el) => getComputedStyle(el).color), expectedColor, `${item.label} uses its gray/blue text color`);
-        assert.equal(await page.locator('[data-ces-part="star"]').count(), 0, `${item.label} has no purple stars`);
+        assert.equal(await field.getAttribute('data-field'), null, `${item.label} has no purple stars`);
       }
       if (item.label === 'Off') {
         const count = await page.evaluate(() => window.__fixture.selections.length);
@@ -305,8 +307,7 @@ test('seven display levels map to native IDs, retain aliases, scope sessions, an
         assert.equal(await root.getAttribute('data-energy'), '0');
         assert.equal(await root.getAttribute('data-off'), '1');
         assert.equal(await page.locator('[data-ces-part="fill"]').getAttribute('data-fill'), 'gray');
-        assert.equal(await page.locator('[data-ces-part="dust"]').count(), 0, 'Off remains static when visual boost is enabled');
-        assert.equal(await page.locator('[data-ces-part="star"]').count(), 0);
+        assert.equal(await field.getAttribute("data-field"),null,"Off remains static under boost");
         assert.equal(await page.evaluate(() => window.__fixture.selections.length), count);
         await boost.click();
         await page.waitForFunction(() => document.querySelector('[data-ces-part="boost"]')?.getAttribute('aria-pressed') === 'false');
@@ -339,18 +340,25 @@ test('seven display levels map to native IDs, retain aliases, scope sessions, an
     await boost.focus();
     await page.keyboard.press('Space');
     await page.waitForFunction(() => document.querySelector('[data-ces-part="boost"]')?.getAttribute('aria-pressed') === 'true');
-    assert.equal(await root.evaluate((el) => getComputedStyle(el).getPropertyValue('--ces-boost').trim()), '3.5');
-    assert.equal(await page.locator('[data-ces-part="dust"]').count(), 7);
-    const dustTransformBefore = await page.locator('[data-ces-part="dust"]').first().evaluate((el) => el.style.transform);
+    assert.equal(await root.getAttribute('data-boost'), '1');
+    assert.equal(await field.getAttribute('data-field'), 'dust');
+    const canvas = field.locator('canvas');
+    const pixels = () => canvas.evaluate(el => {
+      const sample = document.createElement('canvas');
+      const ctx = sample.getContext('2d');
+      ctx.drawImage(el,0,0);
+      return sample.toDataURL();
+    });
     await page.waitForTimeout(250);
-    const dustTransformAfter = await page.locator('[data-ces-part="dust"]').first().evaluate((el) => el.style.transform);
-    assert.notEqual(dustTransformAfter, dustTransformBefore, 'boosted low dust must move over time');
+    const dustPixels = await pixels();
+    await page.waitForTimeout(250);
+    assert.notEqual(await pixels(),dustPixels,'boosted dust moves on the canvas');
     assert.equal(await page.locator('[data-ces-part="fill"]').getAttribute('data-fill'), 'blue');
     assert.equal(await root.getAttribute('data-energy'), '0');
     assert.equal(await page.evaluate(() => window.__fixture.selections.length), boostCountBeforeLow);
     await boost.click();
     await page.waitForFunction(() => document.querySelector('[data-ces-part="boost"]')?.getAttribute('aria-pressed') === 'false');
-    assert.equal(await page.locator('[data-ces-part="dust"]').count(), 0, 'turning boost off removes low dust immediately');
+    assert.equal(await field.getAttribute('data-field'), null, 'turning boost off stops low dust');
     assert.equal(await page.locator('[data-ces-part="fill"]').getAttribute('data-fill'), 'blue');
     assert.equal(await page.evaluate(() => window.__fixture.selections.length), boostCountBeforeLow);
 
@@ -418,6 +426,48 @@ test('seven display levels map to native IDs, retain aliases, scope sessions, an
   }
 });
 
+test('a long drag shares geometry, rechecks a shifted menu at release and rolls back rejected motion', async () => {
+  const { page, context } = await pageWithPlugin({ goal: true });
+  try {
+    await page.getByRole('button', { name: 'Select model' }).click();
+    const slider = page.getByRole('slider');
+    await slider.waitFor();
+    const center = () => slider.evaluate(el => {
+      const knob = el.querySelector('.ces-knob').getBoundingClientRect();
+      const rail = el.getBoundingClientRect();
+      return Math.abs(knob.left + knob.width / 2 - rail.left - rail.width / 2);
+    });
+    const reads = await slider.evaluate(el => {
+      const bounds = el.getBoundingClientRect.bind(el), r = bounds();
+      let reads = 0;
+      el.getBoundingClientRect = () => { reads++; return bounds(); };
+      const move = (type, dx) => el.dispatchEvent(new PointerEvent(type, {
+        bubbles:true, button:0, buttons:type === 'pointerup' ? 0 : 1, pointerId:84,
+        isPrimary:true, clientX:r.left+r.width/2+dx, clientY:r.top+12,
+      }));
+      move('pointerdown',0);
+      for(let i=0;i<100;i++) move('pointermove',i%5);
+      el.closest('[data-ces-menu]').style.translate='56px';
+      move('pointermove',56);
+      move('pointerup',56);
+      delete el.getBoundingClientRect;
+      return reads;
+    });
+    assert.equal(reads, 2, 'measure at press and release, not per pointermove');
+    assert.equal(await slider.getAttribute('aria-valuetext'), 'High (high)');
+    assert.equal(await page.evaluate(() => window.__fixture.selections.length), 0);
+    await page.evaluate(() => { window.__directory.select = async () => {
+      await new Promise(resolve => setTimeout(resolve,90));
+      return {ok:false,error:'rejected'};
+    }; });
+    await slider.press('End');
+    await page.locator('.ces-error').waitFor();
+    await page.waitForTimeout(460);
+    assert.equal(await slider.getAttribute('aria-valuetext'), 'High (high)');
+    assert.ok(await center() < .5, 'a failed request cannot leave a stale preview');
+  } finally { await context.close(); }
+});
+
 test('native pointer capture loss settles once, foreign pointers cannot take over, and Escape discards the drag', async () => {
   const { context, page } = await pageWithPlugin();
   try {
@@ -481,6 +531,11 @@ test('native pointer capture loss settles once, foreign pointers cannot take ove
     await page.waitForFunction(() => !document.querySelector('[data-ces-menu="root"]'));
     await page.mouse.up();
     assert.equal(await page.evaluate(() => window.__fixture.selections.length), before + 2, 'Escape and node removal discard the uncommitted drag');
+    await page.getByRole('button', { name: 'Select model' }).click();
+    await slider.click({ position: { x: box.width - 14, y: 12 } });
+    await page.waitForFunction(() => window.__fixture.effort === 'max');
+    await page.waitForSelector('[data-ces-part="root"][data-drag="0"][data-join]');
+    assert.equal(await slider.getAttribute('aria-valuetext'), 'Ultra (max)', 'window pointerup retains the rightmost alias after settling');
     assert.equal(await page.evaluate(() => window.__fixture.messages), 0);
   } finally {
     await context.close();
@@ -542,7 +597,8 @@ test('Persistent arms on hold, cancels on retreat or touch cancellation and comm
       return [model.height, name.height, Math.abs(model.y - name.y), getComputedStyle(el, '::after').content];
     });
     assert.deepEqual(metrics, [20, 20, 0, '"Persistent"'], 'model and effort share one aligned text line');
-    assert.equal(await page.locator('[data-ces-part="star"]').count(), 30);
+    await page.locator('[data-field="persistent"] canvas').waitFor();
+    assert.equal(page.workers().length, 1, 'one worker across Ultra, retreat and Persistent');
     await page.getByRole('button', { name: 'Persistent' }).click();
     assert.equal(await draft(), '', 'only remove a command the plugin inserted');
     await page.waitForSelector('[data-ces-caption="Ultra"]');
@@ -553,6 +609,12 @@ test('Persistent arms on hold, cancels on retreat or touch cancellation and comm
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => window.__fixture.effort), 'max', 'opening settings cancels the drag');
     assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Select model');
+    // Escape dismisses the settings dialog first. The slider is still open.
+    const workerClosed = new Promise(resolve => page.workers()[0].once('close', resolve));
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    await Promise.race([workerClosed, page.waitForTimeout(1500)]);
+    assert.equal(page.workers().length, 0, 'closing the panel releases its worker');
     assert.equal(await page.evaluate(() => window.__fixture.messages), 0);
   } finally { await context.close(); }
 });
