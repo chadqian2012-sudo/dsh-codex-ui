@@ -1446,12 +1446,10 @@ section("17. 连续运动引擎：纯函数层（刹车预测 + 速度跟踪）"
     }
   }
 
-  // ⑩ 松手外推：速度的连续函数，无门槛
-  {
-    eq(I.releaseIndexFor(0.5, 0, 4), I.indexFromPct(0.5, 4), "[17] 速度为 0 → 外推量为 0（不改落点）");
-    eq(I.RELEASE_PROJECT_S, 0, "[17] 灵敏度已关闭（诊断结论：非零外推会跨档 → 抽搐）");
-    ok(I.indexFromPct(0.5 + 6 * 0.08, 4) >= I.indexFromPct(0.5, 4), "[17] 外推顺着运动方向（不会反向推）");
-  }
+  // The knob can still be moving away from a newly selected nearby target.
+  const reversing = { x: .876, v: 6.86, a: 0, target: 5 / 6 };
+  I.motionStep(reversing, 1 / 60, I.MOTION_REDUCED);
+  ok(reversing.x > .876, "[17] 向相反方向减速不能被误认为到达目标");
 }
 
 section("18. 连续运动引擎：接线层（按下/拖动/松手/键盘只改目标）");
@@ -1581,9 +1579,6 @@ section("19. 两种动画模式：简洁 / 完整，且都不受系统「减少�
   ok(I.motionParamsForMode() === I.MOTION_REDUCED, "[19] 简洁动画 → MOTION_REDUCED（我们之前的方案）");
   ok(I.MOTION_REDUCED.K > I.MOTION.K && I.MOTION_REDUCED.vmax > I.MOTION.vmax, "[19] 简洁参数更紧");
 
-  // ③ 灵敏度写死为"他原来的一半"
-  ok(I.RELEASE_PROJECT_S === 0, "[19] 灵敏度 = 0（非零外推会把落点推到另一档 → 抽搐）");
-
   // ④ 系统「减少动态效果」完全不影响行为
   for (const mode of ["full", "quick"]) {
     const a = await setup({ reducedMotion: true });
@@ -1631,33 +1626,23 @@ section("20. 指针速度不得冻结（滑块跑到鼠标一侧的回归）");
   const ctx = await setup();
   const I = ctx.internals;
 
-  // ── 纯函数层：陈旧衰减 ──
-  ok(typeof I.decayPointerSpeed === "function", "[20] 暴露了 decayPointerSpeed（可离线断言）");
-  eq(I.decayPointerSpeed(2, 0.001, I.POINTER_STALE_S, I.POINTER_SPEED_TAU), 2,
-    "[20] 保鲜期内不衰减（刚发生的 pointermove 有效）");
-  eq(I.decayPointerSpeed(2, I.POINTER_STALE_S, I.POINTER_STALE_S, I.POINTER_SPEED_TAU), 2,
-    "[20] 恰在保鲜期边界上不衰减");
-  {
-    const d = I.decayPointerSpeed(2, 0.2, I.POINTER_STALE_S, I.POINTER_SPEED_TAU);
-    ok(d < 0.01 && d > 0, `[20] 超时 200ms 后几乎衰减到 0（实测 ${d.toExponential(2)}）`);
-  }
-  ok(I.decayPointerSpeed(-2, 0.2, I.POINTER_STALE_S, I.POINTER_SPEED_TAU) < 0,
-    "[20] 反向速度同样衰减（不会变号）");
-
-  // ── 这个 bug 现在从机理上消失了：vPtr 不再参与运动演化 ──
-  // （上一版（弹簧阻尼 + 前馈）里 vPtr 是前馈项 2ζω(vPtr−v) 的输入，冻结会把它
-  //   变成一个恒定的力，让滑块永久偏在鼠标一侧 13.33%。本版运动律只看 x 与 v，
-  //   不含前馈项，所以那一整类问题从机理上不存在。）
-  // 但 vPtr 仍被"松手外推"使用，所以衰减本身必须保留（见上面几条）。
-  {
-    const P = I.MOTION;
-    // 运动演化**完全不看 vPtr**：给一个巨大的 vPtr 也不影响结果
-    const a = { x: 0.5, v: 0, a: 0, target: 0.8, vPtr: 0 };
-    const b = { x: 0.5, v: 0, a: 0, target: 0.8, vPtr: 99 };
-    for (let f = 0; f < 200; f += 1) { I.motionStep(a, 1 / 60, P); I.motionStep(b, 1 / 60, P); }
-    ok(a.x === b.x && a.v === b.v,
-      `[20] 运动演化与 vPtr 无关（本版无前馈项）：两者终点都是 ${a.x.toFixed(4)}`);
-    ok(a.x === 0.8, "[20] 且精确落在目标（不再被冻结的速度推偏）");
+  // The final pointer position owns the selected detent, including the
+  // last pixels reported only at release.
+  for (const mode of ["full", "quick", "fast"]) {
+    const c = await setup({host:{effort:"off"}});
+    c.internals.writeSettings({ motion: mode });
+    const el = track(c.react, 0, 196);
+    el.fire("onPointerDown", {type:"pointerdown",clientX:25});
+    el.fire("onPointerUp", {type:"pointerup",clientX:25});
+    await settle();
+    eq(c.host.selects.length, 0, "[20] " + mode + " 首次点击取最近档位");
+    const next = track(c.react, 0, 196);
+    next.fire("onPointerDown", {type:"pointerdown",clientX:14});
+    next.fire("onPointerMove", {clientX:27,buttons:1});
+    next.fire("onPointerUp", {type:"pointerup",clientX:29});
+    await settle();
+    eq(c.host.selects.at(-1)?.reasoningEffort, "low", "[20] " + mode + " 按松手坐标结算");
+    c.react.unmount();
   }
 
   // ── 接线层：真实的"指针移动 → 停住"必须停在指针处 ──
@@ -1766,13 +1751,7 @@ section("20. 指针速度不得冻结（滑块跑到鼠标一侧的回归）");
       `[20] 位移均匀：最大 ${(maxJump * 100).toFixed(4)}% / 最小 ${(minJump * 100).toFixed(4)}% = ${(maxJump / minJump).toFixed(2)}× < 4×`);
   }
 
-  // ── 松手外推不被污染的 vPtr 带偏 ──
-  {
-    // 指针停住 → vPtr 已衰减到 ~0 → 外推量 ~0（不该多跳一档）
-    const decayed = I.decayPointerSpeed(3, 0.2, I.POINTER_STALE_S, I.POINTER_SPEED_TAU);
-    ok(decayed * I.RELEASE_PROJECT_S < 0.002,
-      `[20] 指针停住后的松手外推 ≈0（残留 ${(decayed * I.RELEASE_PROJECT_S * 100).toFixed(3)}% 行程），不会多跳一档`);
-  }
+
 }
 
 section("21. 官方菜单改档后，引擎必须跟随（防瞬移）");

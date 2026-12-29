@@ -585,6 +585,14 @@ test('Persistent arms on hold, cancels on retreat or touch cancellation and comm
     await page.mouse.down();
     await page.mouse.move(x + 19, y, { steps: 5 });
     await page.waitForSelector('[data-persistent="1"]');
+    await page.mouse.move(x + 19, y + 90);
+    await page.waitForSelector('[data-persistent="0"]');
+    await page.mouse.up();
+    assert.equal(await page.evaluate(() => window.__fixture.commandAttempts), 0, 'leaving the button vertically cancels Goal');
+    await page.mouse.move(x - 14, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 19, y, { steps: 5 });
+    await page.waitForSelector('[data-persistent="1"]');
     assert.equal(await draft(), '', 'armed, still previewing');
     await page.mouse.up();
     await page.waitForFunction(() => window.__fixture.phase === 'claimed');
