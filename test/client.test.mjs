@@ -1009,9 +1009,12 @@ section("10. 基础运动与星场数学（Mapped 非 Ultra 档位由 Ultra 专�
   const origin = points;
   ok(origin.length >= 20 && origin.length <= 23, "[10] 直线星流与绕行光点同时可见");
   ok(origin.every(p=>p.r>0 && p.r<1.4 && p.y>0 && p.y<24 && p.a>0 && p.a<=1), "[10] 星点的半径、亮度和轨道边界");
-  run(0,120,120);
-  ok(draws >= 60 && draws <= 63, "[10] 120 Hz 屏幕星场按 60 Hz 绘制");
-  near(origin[0].x-points[0].x, .15*182, "[10] 一秒左移 15%", .35);
+  for (let i=1; i<=120; i++) {
+    update({...normal, width:216+i%2, scale:i%2 ? 2 : 1.5});
+    frame(i*1000/120);
+  }
+  ok(draws >= 60 && draws <= 63, "[10] 120 Hz 屏幕连续调整宽度，星场仍按 60 Hz 绘制");
+  near(origin[0].x-points[0].x, .15*182, "[10] 连续调整宽度不冻结相位，一秒左移 15%", .35);
   near(points[0].y,origin[0].y,"[10] 直线星点不漂高");
   const atBoost = points[0].x;
   update({...normal,fast:true});
