@@ -992,6 +992,7 @@ section("10. 基础运动与星场数学（Mapped 非 Ultra 档位由 Ultra 专�
   eq(internals.displayEnergyFor(ultraMapped10, 5 / 6), 0, "[10] Ultra 的过渡从 Max 位置的 0 开始");
   near(internals.displayEnergyFor(ultraMapped10, 11 / 12), 0.5, "[10] Ultra 中点使用平滑过渡的半强度");
   eq(internals.displayEnergyFor(ultraMapped10, 1), 1, "[10] Ultra 终点达到完整紫色能量");
+  near(internals.displayEnergyFor(mappedLevels10[0], 11 / 12), 0.5, "[10] 反向按 Home 仍按实际位置淡出紫色");
   const easedEnergy = [5 / 6, 7 / 8, 11 / 12, 23 / 24, 1].map((pct) => internals.displayEnergyFor(ultraMapped10, pct));
   ok(easedEnergy.every((value, i) => i === 0 || value > easedEnergy[i - 1]), "[10] Ultra 最后一档内的能量连续递增");
   // Exercise the real renderer against a recording 2D context, including
@@ -1239,7 +1240,7 @@ section("16. Off 档保持官方灰 + 刻度点更小更淡");
   ok(internals.isOffLevel({ name: "关闭" }), "[16] 中文同义写法也认");
   ok(!internals.isOffLevel(LOW), "[16] Low 不是 off 档");
   ok(!internals.isOffLevel(null) && !internals.isOffLevel(undefined), "[16] 空值不误判");
-  ok(internals.CSS.includes(".ces-inline[data-off='1'] .ces-fill{background:var(--ces-track)}"), "[16] Off 不显示蓝色填充");
+  ok(internals.CSS.includes(".ces-inline[data-off='1'][data-join] .ces-fill{background:var(--ces-track)}"), "[16] Off 不显示蓝色填充");
 
   // 真场景：当前档位 = off，且席按钮上也写着 Off
   const off = await setup({ host: { effort: "off" }, menu: { effortLabel: "Off" } });
@@ -1494,7 +1495,7 @@ section("18. 连续运动引擎：接线层（按下/拖动/松手/键盘只改�
     ok(seen[seen.length - 1] > seen[0], "[18] 位置逐帧在推进（引擎在工作）");
   }
 
-  // ③ 松手：写回发生在**松手瞬间**，且落点 = 外推后的档位
+  // ③ 松手：写回发生在**松手瞬间**，且落点由松手位置决定
   {
     const ctx = await setup();
     const I = ctx.internals;
@@ -1503,7 +1504,7 @@ section("18. 连续运动引擎：接线层（按下/拖动/松手/键盘只改�
     track(ctx.react).fire("onPointerUp", {});
     await settle();
     ok(ctx.host.selects.length > selectsBefore, "[18] 松手立即写回（不等待吸附动画跑完）");
-    eq(ctx.host.selects[ctx.host.selects.length - 1].reasoningEffort, "max", "[18] 松手落点 = 外推后的档位（与视觉无关）");
+    eq(ctx.host.selects[ctx.host.selects.length - 1].reasoningEffort, "max", "[18] 松手落点由松手位置决定（与视觉无关）");
   }
 
   // ④ 吸附结束后交回 effectivePct（不残留 draft）
@@ -1675,8 +1676,7 @@ section("20. 指针速度不得冻结（滑块跑到鼠标一侧的回归）");
       for (let k = 0; k < 6; k += 1) await Promise.resolve();
     }
 
-    // 指针停住：不再有任何 pointermove。**手指仍按着**，所以循环应当常驻
-    // （这正是修掉"拖动时瞬间卡顿"的做法：追平后不停循环，避免重启第一帧白费）。
+    // Holding still releases the animation callback but retains the frame clock.
     let framesAfterStop = 0;
     for (let f = 0; f < 90; f += 1) {
       const e = c.flushFrames(1, 16);
@@ -1690,10 +1690,13 @@ section("20. 指针速度不得冻结（滑块跑到鼠标一侧的回归）");
     const offset = finalPct - lastPct;
     ok(Math.abs(offset) < 0.01,
       `[20] 指针停住后滑块停在指针处（偏移 ${(offset * 100).toFixed(3)}%，旧代码是 +13.33%）`);
-    ok(framesAfterStop >= 80,
-      `[20] 拖动中（手指未松）帧循环**保持常驻**（跑了 ${framesAfterStop} 帧）—— 避免重启第一帧白费`);
+    ok(framesAfterStop < 80, "[20] 追平静止指针后停止空转");
+    c.advanceClock(750);
+    track(c.react).fire("onPointerMove", { clientX: at(lastPct + .004), buttons: 1 });
+    c.flushFrames(1, 1);
+    await Promise.resolve();
+    ok(readPct() > finalPct, "[20] 静止后仅剩 1ms 到下一帧时，细微慢拖首帧仍然推进");
 
-    // 真正该"停"的时机：松手之后
     track(c.react).fire("onPointerUp", {});
     let framesAfterRelease = 0;
     let stableFrames = 0;
