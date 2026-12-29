@@ -3,8 +3,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { startBrowserFixture, resolveDependency } from './browser-fixture.mjs';
 
-const out = path.resolve(process.argv[2] ?? path.join(import.meta.dirname, '../preview/screenshots/v1.3.0'));
 const require = createRequire(import.meta.url);
+const out = path.resolve(process.argv[2] ?? path.join(import.meta.dirname, '../preview/screenshots/v' + require('../package.json').version));
 const { chromium } = require(resolveDependency('playwright', 'index.js'));
 const fixture = await startBrowserFixture();
 let browser;
@@ -32,6 +32,9 @@ try {
   const rows = [];
   for (const theme of ['light', 'dark']) {
     const page = await browser.newPage({ viewport: { width: 900, height: 700 }, deviceScaleFactor: 2, colorScheme: theme });
+    // The deterministic clock controls the page, not a dedicated worker.
+    // Use the same canvas renderer on the page for these reproducible stills.
+    await page.addInitScript(() => { window.Worker = undefined; });
     await page.goto(fixture.url + '?goal=1');
     const background = await page.evaluate(theme => {
       document.body.dataset.theme = theme;
