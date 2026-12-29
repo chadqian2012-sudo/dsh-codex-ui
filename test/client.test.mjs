@@ -755,7 +755,9 @@ section("5g. 超时只转发最后排队意图一次，旧 rejection 不影响�
     eq(ctx.react.find("root").getAttribute("data-busy"), "0", "[5g] 最新请求完成后释放 busy");
     eq(ctx.react.find("track").getAttribute("aria-valuetext"), "Light (low)", "[5g] 最新请求完成后快照确认 Low");
 
-    const dedupe = await setup({ host: { select: () => new Promise(() => {}) } });
+    // The first request timed out locally, but it can still commit at the host.
+    const dedupe = await setup({ host: { select: (next) => next.reasoningEffort === "max"
+      ? new Promise(() => {}) : Promise.resolve({ ok: true }) } });
     track(dedupe.react).fire("onKeyDown", { key: "End" });
     await fakeTimers.drainMicrotasks();
     track(dedupe.react).fire("onKeyDown", { key: "Home" });
@@ -766,10 +768,10 @@ section("5g. 超时只转发最后排队意图一次，旧 rejection 不影响�
     }
     eq(dedupe.react.find("track").getAttribute("aria-valuetext"), "High (high)", "[5g] 最新排队意图回到快照已有的 High");
     await fakeTimers.advanceBy(10000);
-    eq(dedupe.host.selects.length, 1, "[5g] 已确认的最新目标去重，不额外提交");
-    eq(dedupe.react.find("root").getAttribute("data-busy"), "0", "[5g] dedupe 后释放 busy");
+    eq(dedupe.host.selects.map(s => s.reasoningEffort).join(","), "max,high", "[5g] 超时前的旧快照不能吞掉最后的 High");
+    eq(dedupe.react.find("root").getAttribute("data-busy"), "0", "[5g] 最后一笔确认后释放 busy");
     eq(dedupe.react.find("error"), null, "[5g] 快照已确认排队目标时清除不确定提示");
-    eq(dedupe.react.find("track").getAttribute("aria-valuetext"), "High (high)", "[5g] dedupe 后显示当前确认值");
+    eq(dedupe.react.find("track").getAttribute("aria-valuetext"), "High (high)", "[5g] 显示当前确认值");
     dedupe.react.unmount();
   } finally {
     if (ctx) ctx.react.unmount();
@@ -925,6 +927,14 @@ section("8. 失败不谎报、不崩、能自愈");
   ok(!threw, "[8] select 同步抛错不会冒泡到事件处理/渲染");
   ok(b.react.find("error") !== null, "[8] 抛错也变成可见的错误提示");
 
+  const alias = await setup({ host: { effort: "max", select: async () => ({ ok: false, error: "denied" }) } });
+  track(alias.react).fire("onKeyDown", { key: "End" });
+  await settle();
+  alias.react.find("reset").fire("onClick", {});
+  await settle();
+  await runFrames(alias);
+  eq(alias.react.find("track").getAttribute("aria-valuetext"), "Ultra (max)", "[8] 重置被拒仍保留已确认的 Ultra");
+
   // 8c 目录先不可用 → 不动官方 UI；目录恢复后靠退避重试自愈并把滑条挂上。
   // 注意"先不动"这一步必须用**永久失败**来断言：用"前 N 次失败"会依赖 settle 的轮次耗时，
   // 在慢机器上重试可能已经成功，"先不动"就成了随机失败的假断言。
@@ -982,6 +992,7 @@ section("10. 基础运动与星场数学（Mapped 非 Ultra 档位由 Ultra 专�
   eq(internals.displayEnergyFor(ultraMapped10, 5 / 6), 0, "[10] Ultra 的过渡从 Max 位置的 0 开始");
   near(internals.displayEnergyFor(ultraMapped10, 11 / 12), 0.5, "[10] Ultra 中点使用平滑过渡的半强度");
   eq(internals.displayEnergyFor(ultraMapped10, 1), 1, "[10] Ultra 终点达到完整紫色能量");
+  near(internals.displayEnergyFor(mappedLevels10[0], 11 / 12), 0.5, "[10] 反向按 Home 仍按实际位置淡出紫色");
   const easedEnergy = [5 / 6, 7 / 8, 11 / 12, 23 / 24, 1].map((pct) => internals.displayEnergyFor(ultraMapped10, pct));
   ok(easedEnergy.every((value, i) => i === 0 || value > easedEnergy[i - 1]), "[10] Ultra 最后一档内的能量连续递增");
   // Exercise the real renderer against a recording 2D context, including
@@ -999,9 +1010,12 @@ section("10. 基础运动与星场数学（Mapped 非 Ultra 档位由 Ultra 专�
   const origin = points;
   ok(origin.length >= 20 && origin.length <= 23, "[10] 直线星流与绕行光点同时可见");
   ok(origin.every(p=>p.r>0 && p.r<1.4 && p.y>0 && p.y<24 && p.a>0 && p.a<=1), "[10] 星点的半径、亮度和轨道边界");
-  run(0,120,120);
-  ok(draws >= 60 && draws <= 63, "[10] 120 Hz 屏幕星场按 60 Hz 绘制");
-  near(origin[0].x-points[0].x, .15*182, "[10] 一秒左移 15%", .35);
+  for (let i=1; i<=120; i++) {
+    update({...normal, width:216+i%2, scale:i%2 ? 2 : 1.5});
+    frame(i*1000/120);
+  }
+  ok(draws >= 60 && draws <= 63, "[10] 120 Hz 屏幕连续调整宽度，星场仍按 60 Hz 绘制");
+  near(origin[0].x-points[0].x, .15*182, "[10] 连续调整宽度不冻结相位，一秒左移 15%", .35);
   near(points[0].y,origin[0].y,"[10] 直线星点不漂高");
   const atBoost = points[0].x;
   update({...normal,fast:true});
@@ -1226,7 +1240,7 @@ section("16. Off 档保持官方灰 + 刻度点更小更淡");
   ok(internals.isOffLevel({ name: "关闭" }), "[16] 中文同义写法也认");
   ok(!internals.isOffLevel(LOW), "[16] Low 不是 off 档");
   ok(!internals.isOffLevel(null) && !internals.isOffLevel(undefined), "[16] 空值不误判");
-  ok(internals.CSS.includes(".ces-inline[data-off='1'] .ces-fill{background:var(--ces-track)}"), "[16] Off 不显示蓝色填充");
+  ok(internals.CSS.includes(".ces-inline[data-off='1'][data-join] .ces-fill{background:var(--ces-track)}"), "[16] Off 不显示蓝色填充");
 
   // 真场景：当前档位 = off，且席按钮上也写着 Off
   const off = await setup({ host: { effort: "off" }, menu: { effortLabel: "Off" } });
@@ -1436,12 +1450,10 @@ section("17. 连续运动引擎：纯函数层（刹车预测 + 速度跟踪）"
     }
   }
 
-  // ⑩ 松手外推：速度的连续函数，无门槛
-  {
-    eq(I.releaseIndexFor(0.5, 0, 4), I.indexFromPct(0.5, 4), "[17] 速度为 0 → 外推量为 0（不改落点）");
-    eq(I.RELEASE_PROJECT_S, 0, "[17] 灵敏度已关闭（诊断结论：非零外推会跨档 → 抽搐）");
-    ok(I.indexFromPct(0.5 + 6 * 0.08, 4) >= I.indexFromPct(0.5, 4), "[17] 外推顺着运动方向（不会反向推）");
-  }
+  // The knob can still be moving away from a newly selected nearby target.
+  const reversing = { x: .876, v: 6.86, a: 0, target: 5 / 6 };
+  I.motionStep(reversing, 1 / 60, I.MOTION_REDUCED);
+  ok(reversing.x > .876, "[17] 向相反方向减速不能被误认为到达目标");
 }
 
 section("18. 连续运动引擎：接线层（按下/拖动/松手/键盘只改目标）");
@@ -1483,7 +1495,7 @@ section("18. 连续运动引擎：接线层（按下/拖动/松手/键盘只改�
     ok(seen[seen.length - 1] > seen[0], "[18] 位置逐帧在推进（引擎在工作）");
   }
 
-  // ③ 松手：写回发生在**松手瞬间**，且落点 = 外推后的档位
+  // ③ 松手：写回发生在**松手瞬间**，且落点由松手位置决定
   {
     const ctx = await setup();
     const I = ctx.internals;
@@ -1492,7 +1504,7 @@ section("18. 连续运动引擎：接线层（按下/拖动/松手/键盘只改�
     track(ctx.react).fire("onPointerUp", {});
     await settle();
     ok(ctx.host.selects.length > selectsBefore, "[18] 松手立即写回（不等待吸附动画跑完）");
-    eq(ctx.host.selects[ctx.host.selects.length - 1].reasoningEffort, "max", "[18] 松手落点 = 外推后的档位（与视觉无关）");
+    eq(ctx.host.selects[ctx.host.selects.length - 1].reasoningEffort, "max", "[18] 松手落点由松手位置决定（与视觉无关）");
   }
 
   // ④ 吸附结束后交回 effectivePct（不残留 draft）
@@ -1571,9 +1583,6 @@ section("19. 两种动画模式：简洁 / 完整，且都不受系统「减少�
   ok(I.motionParamsForMode() === I.MOTION_REDUCED, "[19] 简洁动画 → MOTION_REDUCED（我们之前的方案）");
   ok(I.MOTION_REDUCED.K > I.MOTION.K && I.MOTION_REDUCED.vmax > I.MOTION.vmax, "[19] 简洁参数更紧");
 
-  // ③ 灵敏度写死为"他原来的一半"
-  ok(I.RELEASE_PROJECT_S === 0, "[19] 灵敏度 = 0（非零外推会把落点推到另一档 → 抽搐）");
-
   // ④ 系统「减少动态效果」完全不影响行为
   for (const mode of ["full", "quick"]) {
     const a = await setup({ reducedMotion: true });
@@ -1621,33 +1630,23 @@ section("20. 指针速度不得冻结（滑块跑到鼠标一侧的回归）");
   const ctx = await setup();
   const I = ctx.internals;
 
-  // ── 纯函数层：陈旧衰减 ──
-  ok(typeof I.decayPointerSpeed === "function", "[20] 暴露了 decayPointerSpeed（可离线断言）");
-  eq(I.decayPointerSpeed(2, 0.001, I.POINTER_STALE_S, I.POINTER_SPEED_TAU), 2,
-    "[20] 保鲜期内不衰减（刚发生的 pointermove 有效）");
-  eq(I.decayPointerSpeed(2, I.POINTER_STALE_S, I.POINTER_STALE_S, I.POINTER_SPEED_TAU), 2,
-    "[20] 恰在保鲜期边界上不衰减");
-  {
-    const d = I.decayPointerSpeed(2, 0.2, I.POINTER_STALE_S, I.POINTER_SPEED_TAU);
-    ok(d < 0.01 && d > 0, `[20] 超时 200ms 后几乎衰减到 0（实测 ${d.toExponential(2)}）`);
-  }
-  ok(I.decayPointerSpeed(-2, 0.2, I.POINTER_STALE_S, I.POINTER_SPEED_TAU) < 0,
-    "[20] 反向速度同样衰减（不会变号）");
-
-  // ── 这个 bug 现在从机理上消失了：vPtr 不再参与运动演化 ──
-  // （上一版（弹簧阻尼 + 前馈）里 vPtr 是前馈项 2ζω(vPtr−v) 的输入，冻结会把它
-  //   变成一个恒定的力，让滑块永久偏在鼠标一侧 13.33%。本版运动律只看 x 与 v，
-  //   不含前馈项，所以那一整类问题从机理上不存在。）
-  // 但 vPtr 仍被"松手外推"使用，所以衰减本身必须保留（见上面几条）。
-  {
-    const P = I.MOTION;
-    // 运动演化**完全不看 vPtr**：给一个巨大的 vPtr 也不影响结果
-    const a = { x: 0.5, v: 0, a: 0, target: 0.8, vPtr: 0 };
-    const b = { x: 0.5, v: 0, a: 0, target: 0.8, vPtr: 99 };
-    for (let f = 0; f < 200; f += 1) { I.motionStep(a, 1 / 60, P); I.motionStep(b, 1 / 60, P); }
-    ok(a.x === b.x && a.v === b.v,
-      `[20] 运动演化与 vPtr 无关（本版无前馈项）：两者终点都是 ${a.x.toFixed(4)}`);
-    ok(a.x === 0.8, "[20] 且精确落在目标（不再被冻结的速度推偏）");
+  // The final pointer position owns the selected detent, including the
+  // last pixels reported only at release.
+  for (const mode of ["full", "quick", "fast"]) {
+    const c = await setup({host:{effort:"off"}});
+    c.internals.writeSettings({ motion: mode });
+    const el = track(c.react, 0, 196);
+    el.fire("onPointerDown", {type:"pointerdown",clientX:25});
+    el.fire("onPointerUp", {type:"pointerup",clientX:25});
+    await settle();
+    eq(c.host.selects.length, 0, "[20] " + mode + " 首次点击取最近档位");
+    const next = track(c.react, 0, 196);
+    next.fire("onPointerDown", {type:"pointerdown",clientX:14});
+    next.fire("onPointerMove", {clientX:27,buttons:1});
+    next.fire("onPointerUp", {type:"pointerup",clientX:29});
+    await settle();
+    eq(c.host.selects.at(-1)?.reasoningEffort, "low", "[20] " + mode + " 按松手坐标结算");
+    c.react.unmount();
   }
 
   // ── 接线层：真实的"指针移动 → 停住"必须停在指针处 ──
@@ -1677,8 +1676,7 @@ section("20. 指针速度不得冻结（滑块跑到鼠标一侧的回归）");
       for (let k = 0; k < 6; k += 1) await Promise.resolve();
     }
 
-    // 指针停住：不再有任何 pointermove。**手指仍按着**，所以循环应当常驻
-    // （这正是修掉"拖动时瞬间卡顿"的做法：追平后不停循环，避免重启第一帧白费）。
+    // Holding still releases the animation callback but retains the frame clock.
     let framesAfterStop = 0;
     for (let f = 0; f < 90; f += 1) {
       const e = c.flushFrames(1, 16);
@@ -1692,10 +1690,13 @@ section("20. 指针速度不得冻结（滑块跑到鼠标一侧的回归）");
     const offset = finalPct - lastPct;
     ok(Math.abs(offset) < 0.01,
       `[20] 指针停住后滑块停在指针处（偏移 ${(offset * 100).toFixed(3)}%，旧代码是 +13.33%）`);
-    ok(framesAfterStop >= 80,
-      `[20] 拖动中（手指未松）帧循环**保持常驻**（跑了 ${framesAfterStop} 帧）—— 避免重启第一帧白费`);
+    ok(framesAfterStop < 80, "[20] 追平静止指针后停止空转");
+    c.advanceClock(750);
+    track(c.react).fire("onPointerMove", { clientX: at(lastPct + .004), buttons: 1 });
+    c.flushFrames(1, 1);
+    await Promise.resolve();
+    ok(readPct() > finalPct, "[20] 静止后仅剩 1ms 到下一帧时，细微慢拖首帧仍然推进");
 
-    // 真正该"停"的时机：松手之后
     track(c.react).fire("onPointerUp", {});
     let framesAfterRelease = 0;
     let stableFrames = 0;
@@ -1756,13 +1757,7 @@ section("20. 指针速度不得冻结（滑块跑到鼠标一侧的回归）");
       `[20] 位移均匀：最大 ${(maxJump * 100).toFixed(4)}% / 最小 ${(minJump * 100).toFixed(4)}% = ${(maxJump / minJump).toFixed(2)}× < 4×`);
   }
 
-  // ── 松手外推不被污染的 vPtr 带偏 ──
-  {
-    // 指针停住 → vPtr 已衰减到 ~0 → 外推量 ~0（不该多跳一档）
-    const decayed = I.decayPointerSpeed(3, 0.2, I.POINTER_STALE_S, I.POINTER_SPEED_TAU);
-    ok(decayed * I.RELEASE_PROJECT_S < 0.002,
-      `[20] 指针停住后的松手外推 ≈0（残留 ${(decayed * I.RELEASE_PROJECT_S * 100).toFixed(3)}% 行程），不会多跳一档`);
-  }
+
 }
 
 section("21. 官方菜单改档后，引擎必须跟随（防瞬移）");

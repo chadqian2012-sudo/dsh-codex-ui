@@ -50,6 +50,11 @@ test('real React DOM integration follows root/model selection, keeps effort pick
     assert.equal(await page.locator('[data-ces-menu="root"] [role="menuitem"]').count(), 2);
     assert.equal(await page.locator('[data-ces-part="track"]').count(), 1);
     assert.equal(await page.locator('[data-ces-menu="root"]').evaluate((el) => getComputedStyle(el).borderRadius), '16px');
+    // DSH can replace just the native value or remove a portal on a menu refresh.
+    await page.locator('[data-ces-part="host"]').evaluate(el => el.remove());
+    await page.getByRole('slider').waitFor();
+    assert.equal(await page.getByRole('slider').count(), 1);
+    assert.equal(await page.locator('[data-ces-part="header-host"]').count(), 1);
 
     await page.getByRole('menuitem', { name: /模型/ }).click();
     await page.waitForSelector('[data-ces-menu="models"]');
@@ -582,6 +587,14 @@ test('Persistent arms on hold, cancels on retreat or touch cancellation and comm
     await page.mouse.up();
     await page.waitForTimeout(1050);
     assert.equal(await draft(), '', 'pulling back cancels the hold timer');
+    await page.mouse.down();
+    await page.mouse.move(x + 19, y, { steps: 5 });
+    await page.waitForSelector('[data-persistent="1"]');
+    await page.mouse.move(x + 19, y + 90);
+    await page.waitForSelector('[data-persistent="0"]');
+    await page.mouse.up();
+    assert.equal(await page.evaluate(() => window.__fixture.commandAttempts), 0, 'leaving the button vertically cancels Goal');
+    await page.mouse.move(x - 14, y);
     await page.mouse.down();
     await page.mouse.move(x + 19, y, { steps: 5 });
     await page.waitForSelector('[data-persistent="1"]');

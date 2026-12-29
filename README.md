@@ -1,14 +1,14 @@
-# dsh-codex-ui 1.3.1-rc.1
+# dsh-codex-ui 1.3.1-rc.2
 
 DeepSeek Harness 的模型与推理等级弹窗。拖动时预览，松手后才应用。点模型名仍打开 DSH 自带的模型列表。
 
-![浅色与深色下的 High、Ultra 和 Persistent](preview/screenshots/v1.3.1-rc.1/overview.png)
+![浅色与深色下的 High、Ultra 和 Persistent](preview/screenshots/v1.3.1-rc.2/overview.png)
 
 图中使用模拟会话。DSH 可能在滑轨下方显示团队协作等额外选项。
 
 ## 试用长会话优化版
 
-这个分支的 1.3.1-rc.1 减少了拖动时的页面排版。Ultra 和 Persistent 的星点优先在后台画布绘制。切到模型列表或关掉弹窗会释放画布。浏览器不允许后台绘制时改用普通画布。两者都不读取对话内容。
+1.3.1-rc.2 减少了输入时的重复渲染和弹窗伸缩时的页面排版。拖动到 ∞ 后，需在按钮附近按住并松手才能准备 Goal。Ultra 和 Persistent 的星点优先在后台画布绘制。切到模型列表或关掉弹窗会释放画布。浏览器不允许后台绘制时改用普通画布。两者都不读取对话内容。
 
 试用时，在 DSH 的「安装第三方插件」里选择本地目录，指向解压后包含 `package.json` 的 `dsh-codex-ui` 文件夹。要恢复稳定版，请在会话空闲时切回下方来源。
 
@@ -76,4 +76,4 @@ npm.cmd run pack
 
 ## English
 
-A Codex-style model and effort picker for DeepSeek Harness. Seven display positions map to the four native effort IDs. Ultra and Max both select `max`. The lightning button changes visual motion only. Select ∞ to prepare a native `/goal` in an empty editor, then enter the objective and send it yourself. Use DSH to pause an active goal. This branch contains the 1.3.1-rc.1 performance preview. The stable installation instructions above are pinned to 1.3.0.
+A Codex-style model and effort picker for DeepSeek Harness. Seven display positions map to the four native effort IDs. Ultra and Max both select `max`. The lightning button changes visual motion only. Select ∞ to prepare a native `/goal` in an empty editor, then enter the objective and send it yourself. Use DSH to pause an active goal. This branch contains the 1.3.1-rc.2 performance preview. The stable installation instructions above are pinned to 1.3.0.
