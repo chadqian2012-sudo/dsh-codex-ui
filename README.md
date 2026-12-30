@@ -1,12 +1,14 @@
-# dsh-codex-ui 1.3.1-rc.3
+# dsh-codex-ui 1.3.1-rc.4
 
 DeepSeek Harness 的模型与推理等级弹窗。拖动时预览，松手后才应用。点模型名仍打开 DSH 自带的模型列表。
 
-![浅色与深色下的 High、Ultra 和 Persistent](preview/screenshots/v1.3.1-rc.3/overview.png)
+![浅色与深色下的 High、Ultra 和 Persistent](preview/screenshots/v1.3.1-rc.4/overview.png)
 
 图中使用模拟会话。DSH 可能在滑轨下方显示团队协作等额外选项。
 
-## 试用 Ultra 拖动修复版
+## 试用拖动和星尘优化版
+
+快速动画下，向左微调不会升档。等待新档位生效时，取消排队中的 ∞ 会保留之前的选择和原来的等待期限。
 
 拖到轨道尽头会停在 Ultra。越过一点或快速划过 ∞ 也不会启动持续模式。会话已有目标时，选 Ultra 不会暂停原生目标或改动已编辑的草稿。
 
@@ -78,4 +80,4 @@ npm.cmd run pack
 
 ## English
 
-A Codex-style model and effort picker for DeepSeek Harness. Seven display positions map to the four native effort IDs. Ultra and Max both select `max`. The lightning button changes visual motion only. Select ∞ to prepare a native `/goal` in an empty editor, then enter the objective and send it yourself. Use DSH to pause an active goal. The 1.3.1-rc.3 preview keeps Ultra separate from Persistent. Click ∞ or drag to its center, hold for about a second and release. The stable installation instructions above are pinned to 1.3.0.
+A Codex-style model and effort picker for DeepSeek Harness. Seven display positions map to the four native effort IDs. Ultra and Max both select `max`. The lightning button changes visual motion only. Select ∞ to prepare a native `/goal` in an empty editor, then enter the objective and send it yourself. Use DSH to pause an active goal. The 1.3.1-rc.4 preview fixes reverse drags in fast mode, reduces particle calculations and preserves pending effort selections when cancelling a queued Goal. Click ∞ or drag to its center, hold for about a second and release. The stable installation instructions above are pinned to 1.3.0.
