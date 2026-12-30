@@ -710,7 +710,7 @@ test('Goal cancels before writing on an edit, a new selection or a closed menu',
   } finally { await context.close(); }
 });
 
-for (const action of ['close', 'edit']) {
+for (const action of ['close', 'edit', 'toggle']) {
   test(`Persistent drops a queued Max selection on ${action} before the current selection finishes`, async () => {
     const { context, page } = await pageWithPlugin({ goal: true });
     try {
@@ -721,12 +721,16 @@ for (const action of ['close', 'edit']) {
       await page.getByRole('button', { name: 'Persistent' }).click();
       await page.waitForSelector('[data-persistent="1"][data-busy="1"]');
       assert.equal(await page.evaluate(() => window.__fixture.pending.reasoningEffort), 'off');
-      if (action === 'close') await trigger.click();
-      else await page.evaluate(() => window.__fixture.setDraft('unfinished'));
+      if (action === 'edit') await page.evaluate(() => window.__fixture.setDraft('unfinished'));
+      else {
+        if (action === 'toggle') await page.getByRole('button', { name: 'Persistent' }).click();
+        else { await trigger.click(); await trigger.click(); }
+        await page.waitForSelector('[data-busy="1"] [aria-valuetext="Off (off)"]');
+      }
       await page.evaluate(() => window.__fixture.selectionGate.resolve());
       await page.waitForFunction(() => !window.__fixture.pending);
       assert.deepEqual(await page.evaluate(() => window.__fixture.selections.map(v => v.reasoningEffort)), ['off']);
-      assert.equal(await page.evaluate(() => window.__fixture.draft), action === 'close' ? '' : 'unfinished');
+      assert.equal(await page.evaluate(() => window.__fixture.draft), action === 'edit' ? 'unfinished' : '');
       assert.equal(await page.evaluate(() => window.__fixture.commandAttempts), 0);
     } finally { await context.close(); }
   });
