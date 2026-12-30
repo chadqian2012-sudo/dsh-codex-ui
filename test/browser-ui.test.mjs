@@ -554,6 +554,11 @@ test('Persistent arms on hold, cancels on retreat or touch cancellation and comm
     const slider = page.getByRole('slider');
     const draft = () => page.evaluate(() => window.__fixture.draft);
     const menu = page.locator('[data-ces-menu="root"]');
+    await slider.waitFor();
+    assert.ok(await slider.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }), 'the model row must not intercept a drag when the menu first opens');
     await page.waitForFunction(() => document.querySelector('[data-ces-menu="root"]')?.offsetHeight === 96);
     const before = await slider.boundingBox();
     assert.equal(await menu.evaluate(el => el.offsetWidth), 254);
@@ -563,6 +568,13 @@ test('Persistent arms on hold, cancels on retreat or touch cancellation and comm
     await page.waitForFunction(() => document.querySelector('[data-ces-menu="root"]').offsetHeight === 120);
     assert.ok(Math.abs((await slider.boundingBox()).y - before.y) < 1, 'Ultra expands upward without displacing the pointer');
     const x = before.x + before.width, y = before.y + before.height / 2;
+    await page.mouse.move(x - 14, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 4, y);
+    await page.waitForTimeout(1200);
+    await page.mouse.up();
+    assert.equal(await slider.getAttribute('aria-valuetext'), 'Ultra (max)', 'dwelling in the gap cannot arm ∞');
+    assert.equal(await draft(), '');
     const touch = await context.newCDPSession(page);
     await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: x - 14, y }] });
     await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1, x: x + 19, y }] });
@@ -649,6 +661,11 @@ test('Persistent follows the native command across sessions and preserves edits 
     await infinity.click();
     await page.waitForSelector('.ces-error');
     assert.equal(await page.evaluate(() => window.__fixture.draft), '/goal keep this');
+    await page.getByRole('slider').press('End');
+    await page.waitForSelector('[aria-valuetext="Ultra (max)"]');
+    await infinity.click();
+    await page.waitForSelector('[aria-valuetext="Persistent (max)"]');
+    assert.equal(await page.evaluate(() => window.__fixture.commandAttempts), 1, 'rejoining an edited Goal keeps its draft');
     await page.evaluate(() => { window.__fixture.selectionGate = Promise.withResolvers(); });
     await page.getByRole('slider').press('Home');
     await infinity.click();
