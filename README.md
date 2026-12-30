@@ -1,14 +1,16 @@
-# dsh-codex-ui 1.3.1-rc.2
+# dsh-codex-ui 1.3.1-rc.3
 
 DeepSeek Harness 的模型与推理等级弹窗。拖动时预览，松手后才应用。点模型名仍打开 DSH 自带的模型列表。
 
-![浅色与深色下的 High、Ultra 和 Persistent](preview/screenshots/v1.3.1-rc.2/overview.png)
+![浅色与深色下的 High、Ultra 和 Persistent](preview/screenshots/v1.3.1-rc.3/overview.png)
 
 图中使用模拟会话。DSH 可能在滑轨下方显示团队协作等额外选项。
 
-## 试用长会话优化版
+## 试用 Ultra 拖动修复版
 
-1.3.1-rc.2 减少了输入时的重复渲染和弹窗伸缩时的页面排版。拖动到 ∞ 后，需在按钮附近按住并松手才能准备 Goal。Ultra 和 Persistent 的星点优先在后台画布绘制。切到模型列表或关掉弹窗会释放画布。浏览器不允许后台绘制时改用普通画布。两者都不读取对话内容。
+拖到轨道尽头会停在 Ultra。越过一点或快速划过 ∞ 也不会启动持续模式。会话已有目标时，选 Ultra 不会暂停原生目标或改动已编辑的草稿。
+
+Ultra 和 Persistent 的星点优先在后台画布绘制。切到模型列表或关掉弹窗会释放画布。浏览器不允许后台绘制时改用普通画布。两者都不读取对话内容。
 
 试用时，在 DSH 的「安装第三方插件」里选择本地目录，指向解压后包含 `package.json` 的 `dsh-codex-ui` 文件夹。要恢复稳定版，请在会话空闲时切回下方来源。
 
@@ -33,7 +35,7 @@ DeepSeek Harness 的模型与推理等级弹窗。拖动时预览，松手后才
 
 ## Persistent 会准备原生目标指令
 
-在空白输入框中点击 **∞**，或将旋钮拖过 Ultra，按住约一秒再松手。拖回滑轨即可取消长按。插件等待最高档确认后，在当前会话放入原生 `/goal` 指令。**填写目标并手动发送后**，DSH 才会开始按目标继续执行。
+在空白输入框中点击 **∞**，或将旋钮拖到 **∞ 中心**，按住约一秒再松手。松手前移出中心即可取消。插件等待最高档确认后，在当前会话放入原生 `/goal` 指令。**填写目标并手动发送后**，DSH 才会开始按目标继续执行。
 
 已有草稿、附件、活动任务或计划时，插件不会替换输入内容。再次点击 ∞ 或切回普通档位，只会移除插件自己刚插入、未经编辑的空指令。已编辑的命令请在输入框中处理。已启动的目标用 DSH 目标栏暂停或清除。缺少兼容的命令接口时保留普通滑轨。
 
@@ -76,4 +78,4 @@ npm.cmd run pack
 
 ## English
 
-A Codex-style model and effort picker for DeepSeek Harness. Seven display positions map to the four native effort IDs. Ultra and Max both select `max`. The lightning button changes visual motion only. Select ∞ to prepare a native `/goal` in an empty editor, then enter the objective and send it yourself. Use DSH to pause an active goal. This branch contains the 1.3.1-rc.2 performance preview. The stable installation instructions above are pinned to 1.3.0.
+A Codex-style model and effort picker for DeepSeek Harness. Seven display positions map to the four native effort IDs. Ultra and Max both select `max`. The lightning button changes visual motion only. Select ∞ to prepare a native `/goal` in an empty editor, then enter the objective and send it yourself. Use DSH to pause an active goal. The 1.3.1-rc.3 preview keeps Ultra separate from Persistent. Click ∞ or drag to its center, hold for about a second and release. The stable installation instructions above are pinned to 1.3.0.
